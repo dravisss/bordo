@@ -1,0 +1,9 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "paths": {
+      "@bordo/domain": ["../domain/src/index.ts"]
+    }
+  },
+  "include": ["src"]
+}

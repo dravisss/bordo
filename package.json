@@ -1,0 +1,20 @@
+{
+  "name": "bordo-next",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Bordo — Aplicação unificada local-first para macOS",
+  "scripts": {
+    "dev:mac": "node apps/desktop/dev-mac.mjs",
+    "build:dev:mac": "/usr/bin/python3 -B apps/macos/build_dev.py",
+    "dev": "pnpm --filter @bordo/desktop dev",
+    "build": "pnpm --filter @bordo/desktop build",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm --filter @bordo/desktop test",
+    "test:runtime": "python3 -m unittest discover -s tests -p 'test_*.py'",
+    "services:dev": "pnpm --dir services dev",
+    "services:build": "pnpm --dir services build",
+    "services:test": "pnpm --dir services test",
+    "build:mac": "apps/macos/build-app.sh"
+  }
+}

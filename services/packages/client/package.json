@@ -1,0 +1,29 @@
+{
+  "name": "@bordo/client",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Bordo client — SDK HTTP tipado compartilhado por CLI e MCP — Fase 3",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    "./local-knowledge": {
+      "types": "./dist/local-knowledge.d.ts",
+      "import": "./dist/local-knowledge.js"
+    },
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "dependencies": {
+    "@bordo/core": "workspace:*"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "tsx --test src/index.test.ts src/range.test.ts"
+  },
+  "devDependencies": {
+    "tsx": "^4.19.0"
+  }
+}

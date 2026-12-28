@@ -1,0 +1,21 @@
+{
+  "name": "@bordo/mcp",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Bordo MCP server — adapter stdio sobre a API",
+  "main": "dist/index.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/index.js",
+    "smoke": "pnpm build && tsx src/smoke.ts",
+    "test": "tsx --test src/server.test.ts src/knowledge.test.ts"
+  },
+  "dependencies": {
+    "@bordo/client": "workspace:*",
+    "@modelcontextprotocol/sdk": "^1.30.1"
+  },
+  "devDependencies": {
+    "tsx": "^4.19.0"
+  }
+}

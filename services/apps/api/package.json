@@ -1,0 +1,30 @@
+{
+  "name": "@bordo/api",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Bordo API (Fastify) — contrato canônico HTTP (doc 09), Fase 2",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "predev": "pnpm --filter @bordo/core build",
+    "start": "tsx src/index.ts",
+    "build": "tsc -p tsconfig.json",
+    "test": "tsx --test src/app.test.ts src/http.test.ts src/auth.test.ts src/openapi.test.ts",
+    "test:integration": "pnpm --filter @bordo/core build && tsx --test src/app.integration.test.ts src/app.lifecycle.integration.test.ts",
+    "openapi": "tsx src/openapi-cli.ts",
+    "openapi:write": "tsx src/openapi-cli.ts > ../../docs/openapi.json"
+  },
+  "dependencies": {
+    "@bordo/core": "workspace:*",
+    "@bordo/hermes": "workspace:*",
+    "@fastify/cors": "^11.0.0",
+    "fastify": "^5.2.0",
+    "pg": "^8.16.0"
+  },
+  "devDependencies": {
+    "@types/pg": "^8.11.0",
+    "tsx": "^4.19.0"
+  }
+}

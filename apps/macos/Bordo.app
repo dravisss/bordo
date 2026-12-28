@@ -1,0 +1,1 @@
+/Applications/Bordo.app

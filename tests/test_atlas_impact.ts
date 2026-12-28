@@ -1,0 +1,26 @@
+import assert from 'node:assert/strict';
+import { atlasDay, focusAtlas, impactPaths, impactReport, isAtlasHistorical, markAtlasDay, observeAtlas } from '../packages/atlas/src/impact';
+
+const edge=(source:string,target:string,type='blocks',origin='declared')=>({source,target,type,origin});
+const allowed=new Set(['A','B','C','D']);
+const result=impactPaths('A',[edge('A','B'),edge('B','C'),edge('C','A'),edge('A','D','blocks','derived'),edge('A','private')],allowed);
+assert.deepEqual(result.paths.map(p=>p.ids),[['A','B','C','A']]);
+assert.equal(result.paths[0]?.cycle,true);
+assert.deepEqual(result.inferred,['D']);
+assert.match(impactReport(result,x=>x),/A → B → C → A · ciclo interrompido/);
+assert.equal(impactPaths('A',[edge('B','A'),edge('A','B','uses')],allowed).paths.length,0);
+assert.deepEqual(impactPaths('A',[edge('B','A','depends_on')],allowed).paths[0]?.ids,['A','B']);
+assert.throws(()=>atlasDay('2025-02-29'));
+assert.throws(()=>atlasDay('2900-01-01'));
+assert.equal(atlasDay('today'),null);
+focusAtlas({id:'A',at:atlasDay('2025-03-15'),allowed:[...allowed],impact:true});
+assert.equal(isAtlasHistorical(),true);
+const observed:string[]=[];
+const stop=observeAtlas(r=>observed.push(r.id));
+assert.deepEqual(observed,['A']);
+focusAtlas({id:'C',at:null,allowed:[...allowed],impact:false});
+assert.deepEqual(observed,['A','C']);
+assert.equal(isAtlasHistorical(),false);
+stop();
+markAtlasDay(null);
+console.log('Atlas: ciclo, direção, inferência, escopo, datas, abertura e retorno conferidos.');

@@ -1,0 +1,17 @@
+node_modules/
+.pnpm-store/
+dist/
+build/
+.vite/
+.turbo/
+.DS_Store
+*.log
+*.tsbuildinfo
+apps/macos/build/
+apps/macos/.build/
+apps/macos/Bordo.app/
+packages/runtime/__pycache__/
+*.pyc
+.ruff_cache/
+.env
+.env.local

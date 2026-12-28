@@ -1,0 +1,92 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { resolveAgents } from '@bordo/domain';
+import { useBordoStore } from '../src/store/useBordoStore';
+import { SEED_DATASET } from '../src/data/seedDataset';
+import { summarizeSessionOnDemand } from '../src/bridge/client';
+
+type Call = { op:string; token:string; target?:string; uid?:string;
+  request?: {tool:string; model:string; text:string; cwd:string; stream:boolean; globalScope:boolean; id:string; access:string}};
+let calls:Call[]=[];
+const state=()=>useBordoStore.getState();
+const turns=()=>calls.filter(c=>c.op==='turn');
+const answer=(call:Call, result:unknown)=>window.__bordoNativeResolve?.(call.token,result);
+const base=useBordoStore.getInitialState();
+
+describe('Paridade do Chat · ponte instrumentada sem acesso a clientes externos',()=>{
+  beforeEach(()=>{
+    calls=[];
+    useBordoStore.setState({...base,dataset:structuredClone(SEED_DATASET)},true);
+    window.webkit={messageHandlers:{bordo:{postMessage(raw){
+      const c=raw as Call;
+      calls.push(c);
+      if(c.op.startsWith('save')) answer(c,{ok:true});
+      if(c.op==='sessionMessages') answer(c,[['user','Teste'],['assistant','Confirmação']]);
+      if(c.op==='sessionSummary') answer(c,{frase:'Resumo',acoes:[{texto:'Inspecionou',fonte:'sessão'}],cached:true});
+    }}}};
+  });
+  afterEach(()=>{delete window.webkit;useBordoStore.setState(base,true)});
+  it('mantém a mesma rota na prévia e no despacho, transmite a ferramenta e entrega a resposta ao segundo agente',async()=>{
+    const prompt='@Codex @Claude @codex revisar';
+    expect(resolveAgents(prompt,['Hermes'])).toEqual(['Codex','Claude']);
+    expect(resolveAgents('pessoa@Claude.com',['Hermes'])).toEqual(['Hermes']);
+    const id=state().createRoom({projectId:'cardus'});
+    const completion=state().sendChatMessage(id,prompt);
+    await vi.waitFor(()=>expect(turns()).toHaveLength(1));
+    const first=turns()[0]!;
+    expect(first.request).toMatchObject({tool:'Codex',model:'gpt-6-luna',stream:true,access:'inspect',globalScope:false});
+    window.__bordoStreamEvent?.(first.token,{delta:'Parcial'});
+    window.__bordoStreamEvent?.(first.token,{toolCall:{id:'t',name:'Read'}});
+    expect(state().rooms[0]!.messages.at(-1)).toMatchObject({streaming:true,text:'Parcial',toolCalls:[{name:'Read',status:'running'}]});
+    state().updateRoomConfig(id,{title:'Nome escolhido durante a resposta'});
+    state().updateRoomConfig(id,{projectIds:[]});
+    expect(state().rooms[0]?.projectIds).toEqual(['cardus']);
+    answer(first,{text:'MARCADOR 87',id:'thread-codex',toolsUsed:['Read']});
+    await vi.waitFor(()=>expect(turns()).toHaveLength(2));
+    const second=turns()[1]!;
+    expect(second.request?.tool).toBe('Claude');
+    expect(second.request?.text).toContain('MARCADOR 87');
+    answer(second,{text:'Recebi',id:'thread-claude'});
+    await completion;
+    expect(state().rooms[0]?.title).toBe('Nome escolhido durante a resposta');
+    const follow=state().sendChatMessage(id,'@Codex continuar');
+    await vi.waitFor(()=>expect(turns()).toHaveLength(3));
+    expect(turns()[2]!.request?.id).toBe('thread-codex');
+    answer(turns()[2]!,{text:'Pronto',id:'thread-codex'});
+    await follow;
+  });
+  it('retoma a sessão selecionada e mantém escopo e identidade ao abrir o Assistente no Chat',async()=>{
+    const session={...SEED_DATASET.sessions[0]!,projectId:'cardus',tool:'Claude' as const,id:'real-id',messages:[]};
+    await state().resumeSession(session);
+    const id=state().activeRoomId;
+    expect(state().rooms[0]!.messages[0]?.text).toBe('Teste');
+    const first=state().sendChatMessage(id,'continue');
+    await vi.waitFor(()=>expect(turns()).toHaveLength(1));
+    expect(turns()[0]!.request).toMatchObject({tool:'Claude',id:'real-id'});
+    answer(turns()[0]!,{text:'Ok',id:'real-id'});
+    await first;
+    state().updateRoomConfig('assistant',{participants:['Codex']});
+    state().setModel('Codex','gpt-5.6-luna');
+    const compact=state().sendAssistantMessage('uma pergunta global');
+    await vi.waitFor(()=>expect(turns()).toHaveLength(2));
+    expect(turns()[1]!.request).toMatchObject({tool:'Codex',globalScope:true,model:'gpt-5.6-luna',access:'context'});
+    answer(turns()[1]!,{text:'Ok',id:'global-id'});
+    await compact;
+    state().promoteAssistantToChat();
+    expect(state().rooms[0]).toMatchObject({participants:['Codex'],sessions:{Codex:'global-id'}});
+    expect(await summarizeSessionOnDemand(session)).toMatchObject({sentence:'Resumo',actions:[{text:'Inspecionou',source:'sessão'}]});
+    expect(calls.find(c=>c.op==='sessionSummary')?.uid).toBe('Claudereal-id');
+  });
+  it('interrompe somente a sala selecionada e impede a etapa seguinte',async()=>{
+    const id=state().createRoom();
+    const a=state().sendChatMessage(id,'@Codex @Claude conferir');
+    const b=state().sendAssistantMessage('@Hermes pesquisar');
+    await vi.waitFor(()=>expect(turns()).toHaveLength(2));
+    state().cancelChatTurn(id);
+    await a;
+    expect(calls.find(c=>c.op==='cancelTurn')?.target).toBe(turns()[0]!.token);
+    expect(state().assistantBusy).toBe(true);
+    answer(turns()[1]!,{text:'Ok',id:'h'});
+    await b;
+    expect(turns()).toHaveLength(2);
+  });
+});

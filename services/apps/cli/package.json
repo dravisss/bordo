@@ -1,0 +1,17 @@
+{
+  "name": "@bordo/cli",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Bordo CLI — implementada na Fase 3",
+  "bin": {
+    "bordo": "dist/index.js"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "tsx --test src/knowledge.test.ts"
+  },
+  "dependencies": {
+    "@bordo/client": "workspace:*"
+  }
+}

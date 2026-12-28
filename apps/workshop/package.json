@@ -1,0 +1,25 @@
+{
+  "name": "@bordo/workshop",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "ladle serve",
+    "build": "ladle build"
+  },
+  "dependencies": {
+    "@bordo/agent-ui": "workspace:*",
+    "@bordo/atlas": "workspace:*",
+    "@bordo/design-tokens": "workspace:*",
+    "@bordo/domain": "workspace:*",
+    "@bordo/ui": "workspace:*",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0"
+  },
+  "devDependencies": {
+    "@ladle/react": "^5.0.0",
+    "@tailwindcss/vite": "^4.1.10",
+    "tailwindcss": "^4.1.10",
+    "vite": "^6.3.5"
+  }
+}
