@@ -18,7 +18,7 @@ class Bridge(test.Bridge):
                 "semantic_search",
                 "get_thread_summary",
             }
-            assert set(body["projects"]) <= {test.PROJECT, "bordo-136dc4"}
+            assert set(body["projects"]) <= {test.PROJECT, "orgmap-3b2595"}
             r = subprocess.run(
                 ["/usr/bin/python3", "-B", str(self.runtime / "bordo_runtime.py")],
                 input=raw,
@@ -67,7 +67,7 @@ def journey(page, dist, host):
 
     click("Panorama", "get_briefing")
     click("Retomar", "get_handoff")
-    box.get_by_label("Comparar com outro projeto").select_option(value="bordo-136dc4")
+    box.get_by_label("Comparar com outro projeto").select_option(value="orgmap-3b2595")
     click("Conexões", "get_connections")
     box.get_by_label("Pergunta sobre o projeto").fill("Graphiti")
     click("Busca semântica", "semantic_search")

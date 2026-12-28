@@ -25,6 +25,14 @@ export type ProjectTabId =
   'overview' | 'sessions' | 'deliverables' | 'files' | 'environment' | 'skills' | 'memory';
 
 export interface Project {
+  familyId?: string;
+  familyName?: string;
+  projectKind?: string;
+  portfolioHidden?: boolean;
+  repositories?: {path:string;label:string}[];
+  legacyIds?: string[];
+  possibleAlias?: string;
+  aliases?: string[];
   apiId?: string;
   id: string;
   name: string;
@@ -63,6 +71,26 @@ export interface TaskItem {
 }
 
 export interface SessionRecord {
+  topics?: string[];
+  favorite?: boolean;
+  inProgress?: boolean;
+  memoryScore?: number;
+  routine?: string;
+  incident?: boolean;
+  suggestedId?: string;
+  suggestedProject?: string;
+  autoLinked?: boolean;
+  originName?: string;
+  curatorVerdict?: string;
+  memoryKind?: string;
+  memoryReason?: string;
+  memoryLabel?: string;
+  memoryChoice?: string;
+  familyName?: string;
+  familyId?: string;
+  parentUid?: string;
+  threadUid?: string;
+  childUids?: string[];
   refs?: string[];
   archived?: boolean;
   child?: boolean;
@@ -358,4 +386,9 @@ export function resolveAgents(text: string, defaults: HarnessId[]) {
     harnesses.find((h) => h.toLowerCase() === m[1]!.toLowerCase())!,
   );
   return Array.from(new Set(mentions.length ? mentions : defaults));
+}
+
+/** The full catalog remains available for audit, attribution and direct navigation. */
+export function isWorkConversation(s: SessionRecord): boolean {
+  return !s.archived && (s.memoryKind ? s.memoryKind === 'work' : !s.child);
 }

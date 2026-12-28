@@ -1,3 +1,4 @@
+import { isWorkConversation } from '@bordo/domain';
 import { openTask } from './TaskDetail';
 import React, { useEffect, useState } from 'react';
 import { Button, EmptyState, Frame, EntityRow } from '@bordo/ui';
@@ -144,7 +145,7 @@ export function ProjectSkills({ project: p }: Props) {
       !sk.aoExclusive && (sk.projectId === p.id || roots.some((r) => sk.path.startsWith(r + '/'))),
   );
   const eligible = dataset.sessions
-    .filter((s) => s.projectId === p.id && !s.external && !s.archived)
+    .filter((s) => s.projectId === p.id && !s.external && isWorkConversation(s))
     .slice(0, 12);
   const analyze = async () => {
     wait(true);

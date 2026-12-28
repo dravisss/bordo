@@ -84,14 +84,15 @@ class Journal:
             raise InterruptedError(fail)
         return True
 
-    def events(self, projects):
+    def events(self, projects, raw=False):
         ids = sorted(set(projects) & self.allowed)
         return [
             json.loads(r[0])
             for r in self.db.execute(
                 "SELECT body FROM events WHERE pid IN ("
                 + ",".join("?" for _ in ids)
-                + ") AND id NOT IN (SELECT id FROM policy.denied) ORDER BY rowid",
+                + ") AND id NOT IN (SELECT id FROM policy.denied)"
+                + ("" if raw else " AND receipt>=0") + " ORDER BY rowid",
                 ids,
             )
         ]
@@ -196,7 +197,7 @@ class Journal:
                 continue
             with self.db:
                 self.db.execute("DELETE FROM aliases WHERE pid=?", (pid,))
-                for k, v in [("api", p.get("apiId"))] + [
+                for k, v in [("api", p.get("apiId"))] + [("name", a) for a in p.get("aliases",[])] + [
                     ("root", r) for r in p.get("roots", [])
                 ]:
                     if v:
@@ -204,7 +205,7 @@ class Journal:
                             "INSERT OR IGNORE INTO aliases VALUES(?,?,?)",
                             (pid, k, digest(v)),
                         )
-            for s in rows_for(data, pid):
+            for s in rows_for(data, pid, raw=True):
                 add(
                     pid,
                     "session",
@@ -219,6 +220,13 @@ class Journal:
                     s["source"],
                     s["sessionId"],
                 )
+                row=data.get("continuous",{}).get(s["sessionId"],{})
+                if row.get("pid")==pid and row.get("read"):
+                    for b in row["analysis"]:
+                        if not b.get("mid") or b.get("part"):continue
+                        add(pid,"passage",b["mid"],b["at"],b["quote"],{"mid":b["mid"],"role":b["role"]},s["source"],s["sessionId"])
+                        if b.get("reflection"):
+                            add(pid,"reflection",b["mid"],b["at"],b["reflection"],{"mid":b["mid"],"category":b["reflectionKind"]},"Hermes",s["sessionId"])
             if p.get("context"):
                 add(
                     pid,
@@ -305,12 +313,12 @@ class Journal:
         # Purge it instead of exposing an old association on a historical query.
         removed = [
             e["id"]
-            for e in self.events(scope)
-            if e["kind"] == "session" and e["id"] not in active[e["project_id"]]
+            for e in self.events(scope,raw=True)
+            if (e["kind"] == "session" or ("continuous" in data and e["kind"] in ("passage","reflection"))) and e["id"] not in active[e["project_id"]]
         ]
         removed_ids = set(removed)
         self.removed_projects = (
-            {e["project_id"] for e in self.events(scope) if e["id"] in removed_ids}
+            {e["project_id"] for e in self.events(scope,raw=True) if e["id"] in removed_ids}
             if removed
             else set()
         )
@@ -322,4 +330,17 @@ class Journal:
                 self.db.executemany(
                     "DELETE FROM vectors WHERE id=?", [(i,) for i in removed]
                 )
+        # Negative receipt keeps operational history out of the graph. Restore
+        # to the outbox when classification changes, even after a restart.
+        from curation import visible
+        hidden={(s["projectId"],s["uid"]) for s in data["sessions"] if not visible(s)}
+        with self.db:
+            for pid in scope:
+                for eid,body,receipt in self.db.execute("select id,body,receipt from events where pid=?", (pid,)).fetchall():
+                    e=json.loads(body)
+                    if e["kind"] not in ("session","passage","reflection"): continue
+                    hide=(pid,e.get("session_id")) in hidden
+                    if hide != (receipt < 0):
+                        self.db.execute("update events set receipt=? where id=?",(-1 if hide else 0,eid))
+                        self.removed_projects.add(pid)
         return count

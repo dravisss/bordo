@@ -82,7 +82,7 @@ export function ProjectDetailView() {
   }
 
   const tasks = dataset.tasks.filter((t) => t.projectId === project.id);
-  const sessions = dataset.sessions.filter((s) => s.projectId === project.id);
+  const sessions = dataset.sessions.filter((s) => s.projectId === project.id && (!s.memoryKind || s.memoryKind==='work'));
   const processes = dataset.environment.processes.filter((pr) => pr.projectId === project.id);
   const worktrees = dataset.environment.worktrees.filter((w) => w.projectId === project.id);
   const memory = dataset.memoryFacts.filter((f) => f.projectId === project.id);
@@ -131,7 +131,7 @@ export function ProjectDetailView() {
             <ActivityStrip14d values={project.activity14d} />
             <Badge tone={project.status === 'active' ? 'moss' : 'warn'}>{project.status}</Badge>
           </div>
-          {project.root && (
+          {project.repositories?.length ? project.repositories.map(r=><div key={r.path} className="mt-2 max-w-[480px] text-xs text-muted">{r.label}<CopyableField value={r.path} type="code" /></div>) : project.root && (
             <div className="mt-1.5 max-w-[480px]">
               <CopyableField value={project.root} type="code" />
             </div>
@@ -199,6 +199,11 @@ export function ProjectDetailView() {
           <div className="flex flex-wrap gap-2 items-center">
             <ProjectEditor key={project.id} project={project} />
             <ProjectPrivacy project={project} />
+            {project.familyId && dataset.projects.filter(p=>p.familyId===project.familyId && p.id!==project.id).map(p=>
+              <button key={p.id} className="text-xs text-moss hover:underline" onClick={()=>navigate('project',{projectId:p.id})}>
+                Cadastro relacionado · {p.name} ↗
+              </button>)}
+            {project.possibleAlias && <span className="text-xs text-ink-quiet">Pasta distinta de {project.possibleAlias} · nomes semelhantes</span>}
           </div>
           <MetricStrip
             items={[
@@ -207,7 +212,7 @@ export function ProjectDetailView() {
                 value: tasks.filter((t) => t.status !== 'completed').length,
               },
               {
-                label: 'Sessões registradas',
+                label: 'Conversas de trabalho',
                 value: sessions.length,
                 onClick: () => navigate('project', { projectId: project.id, tab: 'sessions' }),
               },

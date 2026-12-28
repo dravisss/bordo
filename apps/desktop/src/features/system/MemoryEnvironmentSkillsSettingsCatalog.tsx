@@ -250,6 +250,53 @@ export function SkillsView() {
   );
 }
 
+type ContinuousStatus = {
+  enabled: boolean; state: string; spent: number; held?: number; cap: number; calls: number;
+  notes: number; captured: number; queue: number; errors: number; at?: string; last?: number;
+};
+
+function ContinuousMemory() {
+  const [data,setData] = useState<ContinuousStatus>();
+  const [busy,setBusy] = useState(false);
+  const [error,setError] = useState(false);
+  const read = async (enabled?: boolean) => {
+    setBusy(true);
+    try {
+      const reply = await invokeNative<ContinuousStatus>('reflectionStatus', enabled === undefined ? {} : {enabled});
+      if (!reply || typeof reply.spent !== 'number') throw Error();
+      setData(reply);
+      setError(false);
+    } catch { setError(true); }
+    finally { setBusy(false); }
+  };
+  React.useEffect(() => { void read(); },[]);
+  const messages: Record<string,string> = {
+    idle:'Sem trechos novos elegíveis', waiting:'Aguardando próxima leitura', ok:'Última análise concluída',
+    budget:'Teto atingido ou sem margem para o próximo lote', quota:'Pausa preventiva pela franquia do Go',
+    review:'Envio interrompido. Confira o recibo antes de retomar.', unavailable:'Hermes ou Go indisponível',
+  };
+  return <Frame title="Memória contínua" variant="sunk">
+    {data && <div className="space-y-3 text-[13px]">
+      <div><strong>Captura local</strong> · {data.captured ?? 0} mensagens desde a ativação
+        <p className="text-xs text-ink-quiet">Índice a cada 90 s com o Bordo aberto. Memória a cada 15 min. O Antigravity fornece prévias.</p>
+        {data.at && <p className="text-xs text-ink-quiet">Última leitura às {new Date(data.at).toLocaleTimeString('pt-BR')} · fila {data.queue} · erros {data.errors}</p>}
+      </div>
+      <div className="border-t border-line-soft pt-3">
+        <strong>Hermes · DeepSeek Flash</strong> · {data.enabled ? messages[data.state] ?? 'Aguardando' : 'Pausado'}
+        <p className="text-xs text-ink-quiet">Só trechos filtrados dos projetos autorizados seguem para o Go. Pausar mantém a captura local.</p>
+        <p className="mt-2">{data.notes} sínteses · US$ {data.spent.toFixed(4).replace('.',',')} de US$ {data.cap} acumulados</p>
+        {!!data.held && <p className="text-xs text-ink-quiet">Inclui US$ {data.held.toFixed(6).replace('.',',')} reservados sem recibo.</p>}
+        {data.last && <p className="text-xs text-ink-quiet">Última análise em {new Date(data.last*1000).toLocaleString('pt-BR')}</p>}
+      </div>
+      <Button size="sm" variant="secondary" disabled={busy} onClick={()=>void read(!data.enabled)}>
+        {data.enabled ? 'Pausar análise da memória' : 'Retomar análise da memória'}
+      </Button>
+      <Button size="sm" variant="ghost" disabled={busy} onClick={()=>void read()}>Atualizar</Button>
+    </div>}
+    {error ? <p role="alert">Não foi possível confirmar o estado da memória.</p> : !data && <p>Consultando a memória local…</p>}
+  </Frame>;
+}
+
 export function SettingsView() {
   const graph = useGraphHealth();
   const [hotkey,setHotkey]=useState('');
@@ -298,8 +345,9 @@ export function SettingsView() {
         <ModelSettings preferences={preferences} loadModels={loadModelCatalog} setModel={setModel} setEffort={setEffort} />
       </Frame>
 
+      <ContinuousMemory />
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <Frame title="Inteligência Contínua (Hermes · DeepSeek Flash)" variant="sunk">
+        <Frame title="Sugestões de projetos · Hermes" variant="sunk">
           <div className="space-y-3 text-[13px]">
             <HermesSettings />
             <TokenBudgetMeter

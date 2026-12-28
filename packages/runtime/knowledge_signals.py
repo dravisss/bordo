@@ -168,7 +168,9 @@ def signals(data, pid):
     session_counts = Counter(s.get("uid") for s in data.get("sessions", []))
     sessions = {}
     touches = {}
+    from curation import visible
     for s in data.get("sessions", []):
+        if not visible(s): continue
         if (
             s.get("projectId") != pid
             or not s.get("uid")

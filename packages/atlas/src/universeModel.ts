@@ -9,6 +9,7 @@ export type ReadingBlock = {
 export type Change = { a:string; b:string; first:number; last:number; start:string; end:string; kind:string; title:string; note:string };
 export type Story = { uid: string; at: string; blocks: ReadingBlock[] };
 export type MemoryHealth = {
+  curation?: Record<string,number>;
   at: string;
   active: number;
   direct: number;
@@ -91,7 +92,7 @@ export function network(
   );
   const visible = new Set(nodes.map((p) => p.id));
   const live = new Map<string, SessionRecord | undefined>();
-  for (const s of [...sessions,...(data.recovered ?? [])]) live.set(s.uid, live.has(s.uid) ? undefined : s);
+  for (const s of [...sessions,...(data.recovered ?? [])]) if (!s.memoryKind || s.memoryKind === "work") live.set(s.uid, live.has(s.uid) ? undefined : s);
   const rejected = new Set(
     relations
       .filter((r) => r.state === 'rejected')

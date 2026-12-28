@@ -29,8 +29,15 @@ def refresh(force=False):
         except BlockingIOError:
             return {"status": "busy"}
         from live_memory import sync
+        from curator import scan
+        census=scan(data)
+        data=dataset()
         original=data
         data,incremental=sync(data)
+        incremental["queue"]=incremental.get("queue",0)+census["pending"]
+        if incremental.get("status")=="ok":
+            from live_memory import read,FILE
+            data=dict(data,continuous=read(FILE).get("cache",{}))
         with closing(Journal(STATE, scope)) as j:
             old = {
                 r[0]
@@ -38,7 +45,9 @@ def refresh(force=False):
                     "SELECT DISTINCT pid FROM events UNION SELECT pid FROM aliases"
                 )
             }
-            for pid in old - scope:
+            # Retain immutable source events from confirmed aliases. They are
+            # outside active scope; privacy/revocation still takes precedence.
+            for pid in old - scope - data.get("projectRedirects",{}).keys():
                 with j.db:
                     for table in ["events", "aliases", "cursors"]:
                         j.db.execute("DELETE FROM " + table + " WHERE pid=?", (pid,))
@@ -48,7 +57,27 @@ def refresh(force=False):
                     if (STATE / file).exists():
                         asyncio.run(project(STATE / file, pid, []))
                 (STATE / (digest(pid) + ".vectors")).unlink(missing_ok=True)
+            history={}
+            for previous,canonical in data.get("projectRedirects",{}).items():
+                if canonical not in scope or previous not in old:continue
+                # Project historical records not present in today's catalog as well.
+                if j.db.execute("SELECT 1 FROM events WHERE pid=? AND receipt>=0",(previous,)).fetchone() and (STATE/"events.relate").exists():
+                    from knowledge_graph import project
+                    asyncio.run(project(STATE/"events.relate",previous,[]))
+                history[previous]=[json.loads(r[0]) for r in j.db.execute("SELECT body FROM events WHERE pid=?",(previous,))]
+                with j.db:
+                    j.db.execute("UPDATE events SET receipt=-1 WHERE pid=?",(previous,))
             added = j.ingest(data, scope)
+            for previous,canonical in data.get("projectRedirects",{}).items():
+                if canonical not in scope or previous not in old:continue
+                def stamp(e):return (e["kind"],e["text"],e["valid_from"],e["session_id"])
+                seen={stamp(e) for e in j.events([canonical],raw=True)}
+                for e in history[previous]:
+                    if e["kind"] in ("session","passage","reflection","relation") or stamp(e) in seen:continue
+                    copy=dict(e,id=digest("canonical",canonical,e["id"]),project_id=canonical,
+                              data=dict(e["data"],derived_from=[e["id"]]))
+                    added+=int(j.append(copy))
+                    seen.add(stamp(e))
             events = j.events(scope)
             # Receipts are committed only after Graphiti reads back the projected IDs.
             dirty = {
@@ -63,7 +92,9 @@ def refresh(force=False):
             counts = Counter(e["kind"] for e in events)
             sources = Counter(e["source"] for e in events if e["kind"] == "session")
             result = dict(
-                status="ready",incremental=incremental,
+                status="ready",curator=census,incremental=incremental,
+                curation=Counter(s.get("memoryKind","work") for s in data["sessions"] if s["projectId"] in scope),
+                hiddenEvents=j.db.execute("select count(*) from events where receipt<0").fetchone()[0],
                 projects=len(scope),
                 withEvents=len({e["project_id"] for e in events}),
                 kinds=counts,

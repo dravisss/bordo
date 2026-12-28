@@ -50,20 +50,22 @@ codex_db=home/'.codex/state_5.sqlite'
 columns={c[1] for c in read(codex_db,'pragma table_info(threads)')}
 def column(name):
  return name if name in columns else 'NULL'
-fields=','.join(map(column,('name','title','model','originator','agent_nickname','attached_thread_parent_id','archived')))
-for sid,cwd,t,name,title,model,origin,agent,parent,archived in read(codex_db,'select id,cwd,updated_at,'+fields+' from threads'):
+fields=','.join(map(column,('name','title','model','originator','agent_nickname','attached_thread_parent_id','archived','source')))
+for sid,cwd,t,name,title,model,origin,agent,parent,archived,src in read(codex_db,'select id,cwd,updated_at,'+fields+' from threads'):
  n=len(sessions)
  add('Codex',sid,cwd,name or title,t)
  if len(sessions)>n:
-  sessions[-1].update(model=model,child=bool(agent or parent),archived=bool(archived),native='Desktop' if origin in ('Codex Desktop','codex_work_desktop','orca_desktop') else 'CLI' if origin else 'Codex')
+  try: spawned=json.loads(src or '{}')['subagent']['thread_spawn']['parent_thread_id']
+  except (ValueError,KeyError,TypeError): spawned=None
+  sessions[-1].update(parentUid='codex:'+str(spawned or parent) if spawned or parent else None,model=model,child=bool(agent or parent or spawned),archived=bool(archived),native='Desktop' if origin in ('Codex Desktop','codex_work_desktop','orca_desktop') else 'CLI' if origin else 'Codex')
 for f in [home/'.hermes/state.db',*home.glob('.hermes/profiles/*/state.db')]:
  columns={c[1] for c in read(f,'pragma table_info(sessions)')}
  activity='coalesce(last_activity_at,started_at)' if 'last_activity_at' in columns else 'started_at'
- for id,cwd,title,t,source in read(f,'select id,cwd,title,'+activity+','+column('source')+' from sessions'):
+ for id,cwd,title,t,source,parent,count,archived in read(f,'select id,cwd,title,'+activity+','+','.join(map(column,('source','parent_session_id','message_count','archived')))+' from sessions'):
   n=len(sessions)
   add('Hermes',f.parent.name+'/'+id,cwd,title,t)
   if len(sessions)>n:
-   sessions[-1].update(native='Desktop' if source in ('gui','desktop') else 'CLI' if source=='cli' else 'Hermes',child=source=='subagent')
+   sessions[-1].update(nativeSource=source,messageCount=count or 0,archived=bool(archived),parentUid='hermes:'+f.parent.name+'/'+str(parent) if parent else None,native='Desktop' if source in ('gui','desktop') else 'CLI' if source=='cli' else 'Hermes',child=source=='subagent')
 # O catálogo nativo é uma fonte de sessões, inclusive quando não há mais JSONL.
 # Não tornar um diretório externo uma raiz de acesso a arquivos do Bordo.
 import re
@@ -94,7 +96,7 @@ for f in claude_base.glob('*/*/local_*.json'):
   desktop[sid]=dict(desktop=f.stem,title=x.get('title'),cwd=x.get('originCwd') or x.get('cwd'),t=t,archived=bool(x.get('isArchived')))
  except (OSError,ValueError,TypeError):continue
 def log_header(f):
- cwd=title=''
+ cwd=title=routine=''
  with f.open('rb') as z:
   for _ in range(80):
    line=z.readline(250000)
@@ -104,8 +106,13 @@ def log_header(f):
    if not isinstance(d,dict):continue
    cwd=cwd or d.get('cwd')
    title=title or d.get('customTitle') or d.get('summary')
-   if cwd and title:break
- return cwd,title
+   if d.get('type')=='user' and not d.get('isMeta'):
+    body=(d.get('message') or {}).get('content')
+    if isinstance(body,list):body=next((x.get('text') for x in body if isinstance(x,dict) and x.get('type')=='text'),'')
+    hit=re.match(r'^\s*<scheduled-task\s+name="([\w .-]{1,90})"',body or '') if isinstance(body,str) else None
+    if hit:routine=hit[1]
+    if cwd and title:break
+ return cwd,title,routine
 logs={}
 for f in log_base.glob('*/*.jsonl'):
  try:
@@ -116,13 +123,12 @@ for f in log_base.glob('*/*.jsonl'):
 for sid in sorted(set(desktop)|set(logs)):
  d=desktop.get(sid,{})
  f=logs.get(sid)
- loc=d.get('cwd');title=d.get('title');t=d.get('t',0)
+ routine='';loc=d.get('cwd');title=d.get('title');t=d.get('t',0)
  if f:
   try:
    t=max(t,int(f.stat().st_mtime))
-   if not loc or not title:
-    path,sub=log_header(f)
-    loc=loc or path;title=title or sub
+   path,sub,routine=log_header(f)
+   loc=loc or path;title=title or sub
   except OSError:pass
  if not isinstance(loc,str) or not loc.startswith('/'):loc=''
  if not d and (not loc or loc.startswith(('/private/tmp/','/tmp/'))):continue
@@ -130,6 +136,7 @@ for sid in sorted(set(desktop)|set(logs)):
  row=dict(tool='Claude',id=sid,cwd=loc,t=t,title=' '.join(str(title or '').split())[:160] or 'Claude · '+sid[:8])
  if d:row.update(desktop=d['desktop'],archived=d['archived'])
  if f:row['logFolder']=f.parent.name
+ if routine:row.update(nativeSource='scheduled',routine=routine)
  if not root:
   local=bool(loc and inside(P(loc),home))
   if not local:label='Remoto' if loc else 'Sem pasta'
@@ -200,7 +207,7 @@ for s in sessions:
     answer=' '.join(x.get('text','') for x in r.get('content',[]))
     if re.search(r'(?i)(password|senha|bearer |api[_-]?key|secret|sk-[\w-]{12}|token\s*[=:])',answer):break
     refs=[]
-    home_prefix = re.escape(str(Path.home()) + '/')
+    home_prefix = re.escape(str(home) + '/')
     for ref in re.findall(r'\]\((' + home_prefix + r'[^)]+)\)',answer):
      path=P(urllib.parse.unquote(ref.split('#')[0]))
      if str(path).startswith(k+'/') and path.is_file():refs.append(str(path))

@@ -112,6 +112,9 @@ class Bridge:
                 check(body.get('action') == 'memory.query' and body.get('projectId') == PROJECT
                       and body.get('query') == QUESTION, 'Escopo incorreto na pergunta')
                 payload = self.run('bordo_runtime.py', body)
+                print('local reply',payload.get('engine'),payload.get('model'),payload.get('indexed'),len(payload.get('evidence',[])),payload.get('error','')[:90],flush=True)
+                if payload.get('error'):
+                    raise RuntimeError('Consulta local: '+payload['error'][:130])
                 check(payload.get('engine') == 'Graphiti / Relate', 'Sem confirmação do motor Graphiti')
                 check(payload.get('model') == 'Qwen3-1.7B', 'Sem síntese confirmada pelo Qwen local')
                 check(payload.get('indexed', 0) > 0 and any(self.scratch.glob('*.relate*')),
@@ -178,7 +181,7 @@ def journey(page, dist, host):
     page.get_by_role('button', name='Consultar memória', exact=True).click()
     popover = page.locator('[aria-label="Memória local do projeto"]')
     links = popover.get_by_role('button', name='Abrir no Atlas', exact=True)
-    popover.locator('[role=status]').filter(
+    popover.locator('[role=status][aria-busy="false"]').filter(
         has_text=re.compile(r'^(?!Consultando as sessões).+')).first.wait_for(timeout=95000)
     check(host.reply is not None, 'Sem resposta da memória local')
     links.first.wait_for()
@@ -263,6 +266,7 @@ def main():
                 if host.step == 'acervo do Mac' and str(exc):
                     label += ' ' + str(exc).splitlines()[0][:150]
                 reason = host.errors or [str(exc) if type(exc) is RuntimeError else label]
+                print('Verificação',host.step,reason,flush=True)
                 raise SystemExit(f'Falha em {host.step}: {reason}') from None
             finally:
                 browser.close()

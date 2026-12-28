@@ -105,8 +105,8 @@ def resolve(data, projects, req):
                 [len(r.parts) for r in roots[pid] if here.is_relative_to(r)] + [0]
             )
         elif q:
-            ranks[pid] = int(
-                q in {norm(x) for x in [pid, p["name"], *a.get("aliases", [])]}
+            ranks[pid] = 3 if q == norm(pid) else 2 if q == norm(p["name"]) else int(
+                q in {norm(x) for x in [pid, p["name"], *p.get("legacyIds",[]), *a.get("aliases", []), *p.get("aliases", [])]}
             )
     if here and not any(ranks.values()):
         # Read only Git's local worktree pointer. Never run commands in caller-provided paths.
@@ -348,6 +348,9 @@ def run(req):
     op = req["operation"]
     ids = req.get("projects", [])
     data = dataset()
+    from project_identity import normalize
+    req=normalize(req,data)
+    ids=req.get("projects",[])
     projects = scope(data, ids, op in ("resolve_project", "memory_health"))
     limit = max(1, min(int(req.get("limit", 8)), 50))
     q = str(req.get("query", "")).strip()[:650]
@@ -378,7 +381,7 @@ def run(req):
             facts = dict(
                 active=len(projects),
                 covered=len({k[0] for k in rows}),
-                **{k: h.get(k) for k in ("queue", "errors", "spent", "at")},
+                **{k: h.get(k) for k in ("queue", "errors", "spent", "at", "captured", "reflections")},
             )
             msg = f"{facts['covered']} de {len(projects)} projetos com fontes neste escopo."
         elif op in ("record_decision", "record_outcome", "get_handoff", "get_briefing"):
@@ -405,6 +408,17 @@ def run(req):
                         )
                     ]
                     results = [event_record(e) for e in reversed(events)]
+                    if not req.get("key"):
+                        notes=[]
+                        for uid,entry in live.get("cache",{}).items():
+                            r=rows.get((entry["pid"],uid))
+                            if not r or not entry.get("read") or r["revision"]!=entry["rev"]:continue
+                            for b in entry["analysis"]:
+                                if b.get("reflection"):
+                                    note=session_record(r,"reflection",b["reflection"],"Hermes · hipótese a conferir",extra)
+                                    note["at"]=b["at"]
+                                    notes.append(note)
+                        results=sorted(results+notes,key=lambda item:item.get("at") or "",reverse=True)
                     if op == "get_briefing":
                         head = []
                         for pid, p in projects.items():

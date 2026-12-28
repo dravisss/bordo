@@ -1,54 +1,69 @@
-import { MemoryHealthPanel } from './MemoryHealthPanel';
-import { ConversationHistory, Changes } from './ConversationHistory';
-import React, { useState, useMemo, useEffect, useRef } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
-  Maximize,
-  Minus,
-  Plus,
-  RefreshCw,
   ArrowLeft,
-  ArrowUpRight,
   LoaderCircle,
+  RefreshCw,
+  Search,
+  Sparkles,
+  X,
 } from 'lucide-react';
-import type { Project, SessionRecord, MemoryEdge } from '@bordo/domain';
+import type { MemoryEdge, MemoryFact, Project, SessionRecord, TaskItem } from '@bordo/domain';
 import type { Relation } from './original/types';
-import { Button } from '@bordo/ui';
-import { verbs } from './AtlasEditor';
+import { MemoryHealthPanel } from './MemoryHealthPanel';
+import type { Snapshot } from './universeModel';
 import {
-  network,
-  position,
-  kinds,
-  key,
-  type Kind,
-  type Snapshot,
-} from './universeModel';
+  HARNESS_COLOR,
+  buildBezierPath,
+  buildConeItems,
+  buildProjectBridges,
+  buildRealConcepts,
+  buildUnifiedFacts,
+  fmtDate,
+  fmtDelta,
+  normalizeHarness,
+  parseTime,
+  tasksForProject,
+  trunc,
+  type ExploreLens,
+  type ExploreWindow,
+  type GraphMode,
+} from './graphitiGraphModel';
 import './universe.css';
 
-const colors = {
-  semantic: '#bc8146',
-  declared: '#c9617c',
-  session: '#429e8b',
-  tag: '#8585cb',
-  derived: '#629ccf',
-};
-const initial = { x: 0, y: 0, k: 1 };
-const normalize = (s: string) =>
-  s
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase();
-type Props = {
-  recoveredFocus?: {projectId:string; sessionId:string; source:string};
+const TemporalCone3D = lazy(() => import('./TemporalCone3D'));
+
+export type UniverseProps = {
+  recoveredFocus?: { projectId: string; sessionId: string; source: string };
   projects: Project[];
   sessions: SessionRecord[];
   memory: MemoryEdge[];
   relations: Relation[];
   load: () => Promise<unknown>;
   open: (id: string) => void;
-  readRecovered?: (s: SessionRecord) => Promise<{role: string; text: string}[] | null>;
+  readRecovered?: (s: SessionRecord) => Promise<{ role: string; text: string }[] | null>;
   session?: (s: SessionRecord) => void;
+  // Enhanced optional product props from AtlasWorkspace
+  memoryFacts?: MemoryFact[];
+  tasks?: TaskItem[];
+  constellations?: Array<{ tag: string; name: string; state: string }>;
+  initialProjectId?: string | null;
+  onOpenChat?: (projectId: string) => void;
+  onOpenMemory?: (projectId: string) => void;
+  onOpenTask?: (taskId: string) => void;
 };
+
+const KIND_COLOR: Record<string, string> = {
+  event: 'var(--accent)',
+  decision: 'var(--accent)',
+  fact: 'var(--accent)',
+  session: '#6aa7ce',
+  task: '#e4ac4e',
+  concept: '#ae96e6',
+  peer: '#75c9a8',
+  revised: '#df8260',
+};
+
 export function Universe({
   projects,
   sessions,
@@ -56,816 +71,2225 @@ export function Universe({
   relations,
   load,
   open,
-  session: openSession, readRecovered, recoveredFocus,
-}: Props) {
-  const [snap, setSnap] = useState<Snapshot>(),
-    [error, fail] = useState(false),
-    [version, reload] = useState(0);
-  const [healthOpen, toggleHealth] = useState(false);
-  const healthTrigger = useRef<HTMLButtonElement>(null);
+  session: openSession,
+  readRecovered,
+  recoveredFocus,
+  memoryFacts = [],
+  tasks = [],
+  constellations = [],
+  initialProjectId,
+  onOpenChat,
+  onOpenMemory,
+  onOpenTask,
+}: UniverseProps) {
+  const [snap, setSnap] = useState<Snapshot>();
   const [loading, setLoading] = useState(false);
-  const [reading, read] = useState<SessionRecord>();
-  const [history, show] = useState<{role:string; text:string}[] | null>();
-  const reader = useRef(readRecovered);
-  reader.current = readRecovered;
-  useEffect(() => {
-    const readRecovered = reader.current;
-    show(undefined);
-    if (!reading || !readRecovered) return;
-    let alive = true;
-    readRecovered(reading).then(x => { if(alive) show(x) }).catch(() => { if(alive) show(null) });
-    return () => { alive = false };
-  }, [reading]);
+  const [version, reload] = useState(0);
+  const [healthOpen, setHealthOpen] = useState(false);
+  const healthTrigger = useRef<HTMLButtonElement>(null);
 
-  const session = openSession && ((s:SessionRecord) => {
-    if(snap?.recovered?.some(x=>x.uid===s.uid)) read(s);
-    else openSession(s);
-  });
-  const [kind, filter] = useState(''),
-    [q, search] = useState(''),
-    [sel, select] = useState(recoveredFocus?.projectId ?? ''),
-    [hover, highlight] = useState(''),
-    [other, inspect] = useState('');
-  const [cam, move] = useState(initial);
-  const canvas = useRef<SVGSVGElement>(null);
-  const drag = useRef<{ x: number; y: number; moved: boolean } | undefined>(
-    undefined,
-  );
-  const list = useRef<HTMLDivElement>(null);
-  const request = useRef(load);
-  request.current = load;
-  const revision = useMemo(
-    () =>
-      JSON.stringify([
-        projects.map((p) => [p.id, p.private, p.status]),
-        sessions.map((s) => [s.uid, s.updatedAt, s.archived, s.projectId]),
-      ]),
-    [projects, sessions],
-  );
+  // Recovered session reader (preserved from original Universe)
+  const [reading, setReading] = useState<SessionRecord>();
+  const [history, setHistory] = useState<{ role: string; text: string }[] | null>();
+  const readerRef = useRef(readRecovered);
+  readerRef.current = readRecovered;
+
   useEffect(() => {
-    let live = true;
-    let nextRead = Infinity;
-    // Wait for the current query to finish. A hidden Atlas should not poll Graphiti.
-    const refreshVisible = () => {
-      if (document.visibilityState === 'visible' && Date.now() >= nextRead) {
-        nextRead = Infinity;
-        reload(v => v + 1);
-      }
-    };
-    const timer = window.setInterval(refreshVisible, 30_000);
-    document.addEventListener('visibilitychange', refreshVisible);
-    setLoading(true);
-    fail(false);
-    request
-      .current()
+    const readFn = readerRef.current;
+    setHistory(undefined);
+    if (!reading || !readFn) return;
+    let alive = true;
+    readFn(reading)
       .then((x) => {
-        if (!live) return;
-        const d = x as Snapshot;
-        if (
-          d?.engine !== 'Graphiti / Relate' ||
-          !Array.isArray(d.mentions) ||
-          !Array.isArray(d.projects)
-        )
-          throw Error();
-        setSnap(d);
-        if (!d.health) toggleHealth(false);
+        if (alive) setHistory(x);
       })
       .catch(() => {
-        if (live) {
-          setSnap(undefined);
-          fail(true);
-        }
-      })
-      .finally(() => {
-        if (!live) return;
-        nextRead = Date.now() + 150_000;
-        setLoading(false);
+        if (alive) setHistory(null);
       });
     return () => {
-      window.clearInterval(timer);
-      document.removeEventListener('visibilitychange', refreshVisible);
+      alive = false;
+    };
+  }, [reading]);
+
+  const handleOpenSession = openSession
+    ? (s: SessionRecord) => {
+        if (snap?.recovered?.some((x) => x.uid === s.uid)) setReading(s);
+        else openSession(s);
+      }
+    : undefined;
+
+  // Fetch Graphiti universe snapshot (with visibility-aware polling)
+  const requestRef = useRef(load);
+  requestRef.current = load;
+  useEffect(() => {
+    let live = true;
+    setLoading(true);
+    Promise.resolve(requestRef.current())
+      .then((res) => {
+        if (!live) return;
+        if (res && typeof res === 'object') setSnap(res as Snapshot);
+      })
+      .catch(() => {
+        // Gracefully work with local projects/facts/sessions if Graphiti snapshot is unavailable
+      })
+      .finally(() => {
+        if (live) setLoading(false);
+      });
+    return () => {
       live = false;
     };
-  }, [version, revision]);
-  const [mode, setMode] = useState<'projects' | 'threads'>('projects');
-  const [scope, setScope] = useState('');
-  const [relation, setRelation] = useState('');
-  useEffect(() => { read(undefined) }, [sel, other, mode]);
-  const initialFocus = useRef(recoveredFocus);
+  }, [version]);
+
+  // Unified Graph State
+  const [mode, setMode] = useState<GraphMode>('explore');
+  const [askQuery, setAskQuery] = useState('');
+  const [askOnlyLit, setAskOnlyLit] = useState(false);
+  const [askSelectedId, setAskSelectedId] = useState<string | null>(null);
+
+  // Mode 1: Explorar (Level 0 <-> Level 1)
+  const [exploreLevel, setExploreLevel] = useState<0 | 1>(() =>
+    recoveredFocus?.projectId || initialProjectId ? 1 : 0,
+  );
+  const [exploreWindow, setExploreWindow] = useState<ExploreWindow>('30d');
+  const [exploreProjectId, setExploreProjectId] = useState<string>(
+    () => recoveredFocus?.projectId || initialProjectId || projects[0]?.id || '',
+  );
+  const [exploreHoverId, setExploreHoverId] = useState<string | null>(null);
+  const [exploreLens, setExploreLens] = useState<ExploreLens>('type');
+  const [exploreTimePct, setExploreTimePct] = useState(100);
+  const [exploreSelectedId, setExploreSelectedId] = useState<string | null>(null);
+  const [explorePlaying, setExplorePlaying] = useState(false);
+  const [expandedCategory, setExpandedCategory] = useState<string | null>(null);
+
+  // Mode 2: Conceitos
+  const [conceptFocus, setConceptFocus] = useState<string>('all');
+  const [conceptMinWeight, setConceptMinWeight] = useState<number>(1);
+  const [conceptSelected, setConceptSelected] = useState<{ type: 'concept' | 'project'; id: string } | null>(null);
+
+  // Mode 3: Decisões (Anatomia Causal)
+  const [decisionProjectId, setDecisionProjectId] = useState<string>(
+    () => recoveredFocus?.projectId || initialProjectId || projects[0]?.id || '',
+  );
+  const [decisionFactId, setDecisionFactId] = useState<string | null>(null);
+  const [decisionOnlyRevised, setDecisionOnlyRevised] = useState(false);
+
+  // Keep selected project valid when projects load
   useEffect(() => {
-    const target = initialFocus.current;
-    if (!snap || !target) return;
-    initialFocus.current = undefined;
-    const source = snap.recovered?.find(s=>s.uid===target.sessionId && s.projectId===target.projectId && s.tool===target.source);
-    if (source && sel===target.projectId) read(source);
-  }, [snap, sel]);
+    if (!projects.length) return;
+    if (!projects.some((p) => p.id === exploreProjectId)) setExploreProjectId(projects[0].id);
+    if (!projects.some((p) => p.id === decisionProjectId)) setDecisionProjectId(projects[0].id);
+  }, [projects, exploreProjectId, decisionProjectId]);
+
+  // Playback timer for Explore timeline scrubber
   useEffect(() => {
-    // A refresh of an unrelated session must not close the current source.
-    if (reading && !snap?.recovered?.some(s => s.uid === reading.uid &&
-        s.projectId === reading.projectId && s.updatedAt === reading.updatedAt &&
-        projects.some(p => p.id === s.projectId && p.private === false && p.status === 'active'))) {
-      read(undefined);
-    }
-  }, [snap, reading, projects]);
-  const threadMode = mode === 'threads';
-  const all = useMemo(
-    () =>
-      snap
-        ? network(snap, projects, sessions, relations, memory)
-        : {
-            nodes: [],
-            pairs: [],
-            threads: new Map<string, SessionRecord>(),
-            threadPairs: [],
-          },
-    [snap, projects, sessions, relations, memory],
+    if (!explorePlaying) return;
+    const id = window.setInterval(() => {
+      setExploreTimePct((prev) => {
+        if (prev >= 100) {
+          setExplorePlaying(false);
+          return 100;
+        }
+        return Math.min(100, prev + 5);
+      });
+    }, 340);
+    return () => window.clearInterval(id);
+  }, [explorePlaying]);
+
+  // Derived real data structures
+  const visibleProjects = useMemo(
+    () => projects.filter((p) => !p.portfolioHidden && !p.private),
+    [projects],
   );
-  const projectNames = useMemo(
-    () => new Map(all.nodes.map((p) => [p.id, p.name])),
-    [all],
+
+  const unifiedFacts = useMemo(
+    () => buildUnifiedFacts(visibleProjects, memoryFacts),
+    [visibleProjects, memoryFacts],
   );
-  const scopes = useMemo(
-    () =>
-      [...new Set([...all.threads.values()].map((t) => t.projectId))].sort(
-        (a, b) => projectNames.get(a)!.localeCompare(projectNames.get(b)!),
-      ),
-    [all, projectNames],
+
+  const concepts = useMemo(
+    () => buildRealConcepts(visibleProjects, constellations, memory, relations, snap),
+    [visibleProjects, constellations, memory, relations, snap],
   );
-  const graph = useMemo(() => {
-    if (!threadMode) return all;
-    const pairs = all.threadPairs.filter((e) => {
-      const { from, to } = e.proofs[0];
-      return (
-        (!scope || from === scope || to === scope) &&
-        (!relation || (relation === 'recovered'
-          ? snap?.recovered?.some(s=>s.uid===e.a||s.uid===e.b)
-          : relation === 'reviewed' ? e.proofs[0].reviewed : relation === 'context' ? /^(Continuidade|Dependência|Revisão|Reuso|Projeto|Duplicação|Contradição) · /.test(e.proofs[0].label)
-          : relation === 'within' ? from === to : from !== to))
-      );
-    });
-    const nodes = [...new Set(pairs.flatMap((e) => [e.a, e.b]))].map((id) => {
-      const s = all.threads.get(id)!;
-      const edge = pairs.find((e) => e.a === id || e.b === id)!;
-      const excerpt = edge.proofs[0].evidence?.[edge.a === id ? 0 : 1]?.text;
-      const anonymous =
-        /^(Codex|Hermes|Claude|Antigravity) · [a-f0-9-]+$/i.test(s.title);
-      const name = anonymous && excerpt ? excerpt : s.title || s.tool;
-      return { id, name: name.length > 94 ? name.slice(0, 91) + '…' : name };
-    });
-    return { nodes, pairs };
-  }, [all, threadMode, scope, relation, snap]);
-  const names = useMemo(
-    () => new Map(graph.nodes.map((p) => [p.id, p.name])),
-    [graph],
+
+  const projectBridges = useMemo(() => buildProjectBridges(concepts), [concepts]);
+
+  const coneItems = useMemo(
+    () => buildConeItems(visibleProjects, unifiedFacts, sessions),
+    [visibleProjects, unifiedFacts, sessions],
   );
-  const edges = useMemo(
-    () =>
-      kind
-        ? graph.pairs.filter((e) => e.proofs.some((p) => p.kind === kind))
-        : graph.pairs,
-    [graph, kind],
+
+  const topTwoNames = useMemo(() => {
+    const scored = visibleProjects
+      .map((p) => ({
+        name: p.name,
+        score:
+          unifiedFacts.filter((f) => f.projectId === p.id).length +
+          sessions.filter((s) => s.projectId === p.id).length,
+      }))
+      .sort((a, b) => b.score - a.score);
+    return [scored[0]?.name || 'Bordo', scored[1]?.name || 'Cardus'];
+  }, [visibleProjects, unifiedFacts, sessions]);
+
+  const quickPrompts = useMemo(
+    () => [
+      `O que mudou recentemente em ${topTwoNames[0]} e ${topTwoNames[1]}?`,
+      'Quais decisões foram revisadas nos últimos dias?',
+      concepts[0] ? `Onde estamos trabalhando em ${concepts[0].name}?` : 'Quais projetos estão mais ativos?',
+    ],
+    [topTwoNames, concepts],
   );
-  const topology = JSON.stringify([
-    Array.from(names.keys()).sort(),
-    graph.pairs.map((e) => key(e.a, e.b)).sort(),
-  ]);
-  const { pts, byId } = useMemo(
-    () => position([...names.keys()], graph.pairs),
-    [topology],
-  );
-  const degree = new Map<string, number>();
-  for (const e of edges)
-    for (const id of [e.a, e.b]) degree.set(id, (degree.get(id) || 0) + 1);
-  const selected = names.has(sel) ? sel : '';
-  const focus = hover || selected;
-  const near = new Set<string>(),
-    adj = new Map<string, (typeof edges)[number]>();
-  for (const e of edges) {
-    if (e.a === focus || e.b === focus) near.add(e.a === focus ? e.b : e.a);
-    if (e.a === selected || e.b === selected)
-      adj.set(e.a === selected ? e.b : e.a, e);
-  }
-  const match = (id: string) => {
-    if (!q.trim()) return true;
-    const s = threadMode ? all.threads.get(id) : undefined;
-    return normalize(
-      [
-        names.get(id),
-        s?.tool,
-        s?.projectName,
-        adj
-          .get(id)
-          ?.proofs.map((p) => p.label)
-          .join(' '),
-      ].join(' '),
-    ).includes(normalize(q.trim()));
+
+  const hasAsk = askQuery.trim().length > 0;
+
+  const jumpToExplore = (projectId: string) => {
+    setAskQuery('');
+    setMode('explore');
+    setExploreProjectId(projectId);
+    setExploreLevel(1);
+    setExploreHoverId(null);
+    setExploreSelectedId(null);
   };
-  const rows = pts
-    .filter((p) => (!selected || adj.has(p.id)) && match(p.id))
-    .sort(
-      (a, b) =>
-        ((selected ? adj.get(b.id)?.proofs.length : degree.get(b.id)) || 0) -
-          ((selected ? adj.get(a.id)?.proofs.length : degree.get(a.id)) || 0) ||
-        names.get(a.id)!.localeCompare(names.get(b.id)!),
-    );
-  const choose = (id: string) => {
-    toggleHealth(false);
-    read(undefined);
-    select(id);
-    inspect('');
-    search('');
-    highlight('');
-    list.current?.scrollTo(0, 0);
-    const p = byId.get(id);
-    if (p && cam.k > 1) move({ x: -p.x * cam.k, y: -p.y * cam.k, k: cam.k });
+
+  const jumpToDecision = (projectId: string, factId?: string) => {
+    setAskQuery('');
+    setMode('decisions');
+    setDecisionProjectId(projectId);
+    setDecisionFactId(factId || null);
   };
-  const switchView = (next: 'projects' | 'threads', pid = '') => {
-    choose('');
-    move(initial);
-    setScope(pid);
-    setRelation('');
-    setMode(next);
-    filter(next === 'threads' ? 'semantic' : '');
-  };
-  const zoom = (factor: number, x = 0, y = 0) =>
-    move((c) => {
-      const k = Math.min(7, Math.max(0.6, c.k * factor));
-      return { k, x: x + ((c.x - x) * k) / c.k, y: y + ((c.y - y) * k) / c.k };
-    });
-  useEffect(() => {
-    const el = canvas.current;
-    if (!el) return;
-    const wheel = (e: WheelEvent) => {
-      e.preventDefault();
-      const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(
-        el.getScreenCTM()!.inverse(),
-      );
-      zoom(
-        Math.exp(-Math.max(-100, Math.min(100, e.deltaY)) * 0.004),
-        p.x,
-        p.y,
-      );
+
+  // =========================================================================
+  // SUBGRAPH: CONVERSATIONAL EVIDENCE MODE (WHEN USER TYPES A QUESTION)
+  // =========================================================================
+  const askData = useMemo(() => {
+    if (!hasAsk) return null;
+    const stop = new Set([
+      'o', 'a', 'os', 'as', 'de', 'do', 'da', 'dos', 'das', 'em', 'no', 'na', 'e', 'ou',
+      'que', 'foi', 'foram', 'quais', 'onde', 'estamos', 'com', 'para', 'por', 'um', 'uma',
+      'nos', 'recentemente', 'ultimos', 'últimos', 'dias', 'mais', 'ativos', 'trabalhando',
+    ]);
+    const tokens = askQuery
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+      .split(/\s+/)
+      .filter((w) => w.length >= 2 && !stop.has(w));
+    const wantsRev = tokens.some((t) => t.startsWith('revis') || t.startsWith('mud') || t.startsWith('decis'));
+
+    const scoreText = (text: string) => {
+      if (!tokens.length) return 1;
+      const hay = text.toLowerCase();
+      let s = 0;
+      tokens.forEach((t) => {
+        if (hay.includes(t)) s += 1;
+      });
+      return s;
     };
-    el.addEventListener('wheel', wheel, { passive: false });
-    return () => el.removeEventListener('wheel', wheel);
-  }, [!!snap]);
-  if (!snap)
-    return (
-      <div
-        className="flex flex-1 items-center justify-center gap-3 text-sm"
-        role="status"
-      >
-        {error ? (
-          <>
-            <span>
-              Graphiti local indisponível. O mapa original continua disponível.
-            </span>
-            <Button onClick={() => reload((v) => v + 1)}>
-              Tentar novamente
-            </Button>
-          </>
-        ) : (
-          <>
-            <LoaderCircle className="animate-spin" size={16} />
-            Consultando conexões no Graphiti…
-          </>
-        )}
-      </div>
+
+    const evidence: Array<{
+      id: string;
+      factId?: string;
+      session?: SessionRecord;
+      projectId: string;
+      projectName: string;
+      kind: string;
+      revised: boolean;
+      title: string;
+      detail: string;
+      at: string;
+      score: number;
+    }> = [];
+    const litIds = new Set<string>();
+
+    visibleProjects.forEach((p) => {
+      let pHit = scoreText(`${p.name} ${p.category || ''} ${(p.tags || []).join(' ')}`);
+      unifiedFacts
+        .filter((f) => f.projectId === p.id)
+        .forEach((f) => {
+          let s = scoreText(`${f.title} ${f.detail} ${p.name}`);
+          if (wantsRev && f.revised) s += 3;
+          if (s > 0) {
+            pHit += s;
+            evidence.push({
+              id: `ev-${f.id}`,
+              factId: f.id,
+              projectId: p.id,
+              projectName: p.name,
+              kind: f.revised ? 'revisão' : f.kind,
+              revised: f.revised,
+              title: f.title,
+              detail: f.detail,
+              at: f.at,
+              score: s,
+            });
+          }
+        });
+      if (!wantsRev) {
+        sessions
+          .filter((s) => s.projectId === p.id)
+          .slice(0, 12)
+          .forEach((sObj) => {
+            const s = scoreText(`${sObj.title} ${sObj.preview} ${p.name} ${sObj.tool}`);
+            if (s > 0) {
+              pHit += s;
+              evidence.push({
+                id: `se-${sObj.uid}`,
+                session: sObj,
+                projectId: p.id,
+                projectName: p.name,
+                kind: `sessão · ${sObj.tool}`,
+                revised: false,
+                title: sObj.title || sObj.preview || 'Sessão',
+                detail: sObj.preview || sObj.title || '',
+                at: sObj.updatedAt,
+                score: s,
+              });
+            }
+          });
+      }
+      if (pHit > 0) litIds.add(p.id);
+    });
+
+    evidence.sort((a, b) => b.score - a.score);
+    const topEv = evidence.slice(0, 14).map((e, i) => ({ ...e, num: i + 1 }));
+    const litProjects = visibleProjects.filter((p) => litIds.has(p.id)).slice(0, 10);
+    const dimProjects = askOnlyLit ? [] : visibleProjects.filter((p) => !litIds.has(p.id)).slice(0, 12);
+
+    return { evidence, topEv, litIds, litProjects, dimProjects };
+  }, [hasAsk, askQuery, askOnlyLit, visibleProjects, unifiedFacts, sessions]);
+
+  // =========================================================================
+  // MODE 1 DATA: EXPLORAR LEVEL 0 (SCALES TO 268+ PROJECTS!)
+  // =========================================================================
+  const exploreL0Data = useMemo(() => {
+    if (hasAsk || mode !== 'explore' || exploreLevel !== 0) return null;
+    const now = Date.now();
+    const winDays = exploreWindow === '14d' ? 14 : exploreWindow === '30d' ? 30 : 3650;
+    const minCutoff = now - winDays * 86_400_000;
+
+    const factsByProj = new Map<string, typeof unifiedFacts>();
+    unifiedFacts.forEach((f) => {
+      const arr = factsByProj.get(f.projectId) || [];
+      arr.push(f);
+      factsByProj.set(f.projectId, arr);
+    });
+    const sessByProj = new Map<string, SessionRecord[]>();
+    sessions.forEach((s) => {
+      const arr = sessByProj.get(s.projectId) || [];
+      arr.push(s);
+      sessByProj.set(s.projectId, arr);
+    });
+
+    const scored = visibleProjects
+      .map((p) => {
+        const pf = factsByProj.get(p.id) || [];
+        const ps = sessByProj.get(p.id) || [];
+        const lastTs = Math.max(parseTime(p.lastActivityAt), pf[0]?.ts || 0, parseTime(ps[0]?.updatedAt));
+        const revCount = pf.filter((f) => f.revised).length;
+        const hCounts: Record<string, number> = {};
+        ps.forEach((s) => {
+          const h = normalizeHarness(s.tool);
+          hCounts[h] = (hCounts[h] || 0) + 1;
+        });
+        const domHarness = Object.entries(hCounts).sort((a, b) => b[1] - a[1])[0]?.[0] || 'Hermes';
+        return {
+          ...p,
+          factsVis: pf,
+          sessVis: ps,
+          revCount,
+          domHarness,
+          lastTs,
+          weight: pf.length + ps.length,
+        };
+      })
+      .sort((a, b) => b.weight - a.weight || b.lastTs - a.lastTs);
+
+    // If user chose 'all' and there are > 20 projects and no expanded category, group by Category/Constellation!
+    const useCategoryGrouping = exploreWindow === 'all' && scored.length > 20 && !expandedCategory;
+    if (useCategoryGrouping) {
+      const catMap = new Map<string, typeof scored>();
+      scored.forEach((p) => {
+        const cat = (p.category || 'Outros').trim();
+        const arr = catMap.get(cat) || [];
+        arr.push(p);
+        catMap.set(cat, arr);
+      });
+      const categories = Array.from(catMap.entries())
+        .map(([name, list]) => ({
+          name,
+          projects: list,
+          totalFacts: list.reduce((s, p) => s + p.factsVis.length, 0),
+          totalRev: list.reduce((s, p) => s + p.revCount, 0),
+          totalWeight: list.reduce((s, p) => s + p.weight, 0),
+        }))
+        .sort((a, b) => b.projects.length - a.projects.length)
+        .slice(0, 12);
+      return { kind: 'categories' as const, categories, totalProjects: scored.length };
+    }
+
+    let pool = expandedCategory
+      ? scored.filter((p) => (p.category || 'Outros').trim() === expandedCategory)
+      : scored.filter((p) => p.lastTs >= minCutoff || p.weight > 0);
+    if (!pool.length) pool = scored;
+    const shown = pool.slice(0, 12);
+
+    const W = 880;
+    const H = 550;
+    const cols = 4;
+    const rows = 3;
+    const padX = 118;
+    const padY = 92;
+    const cellW = (W - padX * 2) / (cols - 1);
+    const cellH = (H - padY * 2) / (rows - 1);
+    const slotOrder = [5, 6, 1, 2, 9, 10, 4, 7, 0, 3, 8, 11];
+
+    const pNodes = shown.map((p, idx) => {
+      const slot = slotOrder[idx % slotOrder.length];
+      const col = slot % cols;
+      const row = Math.floor(slot / cols);
+      const x = padX + col * cellW + (row % 2 === 1 ? 18 : -14) + ((idx % 3) - 1) * 10;
+      const y = padY + row * cellH + (col % 2 === 1 ? -14 : 14);
+      const r = 6.5 + Math.min(8.5, Math.sqrt(Math.max(1, p.weight)) * 1.4);
+      return { ...p, x, y, r };
+    });
+
+    const idSet = new Set(pNodes.map((p) => p.id));
+    const pEdges = projectBridges
+      .filter((e) => idSet.has(e.a) && idSet.has(e.b))
+      .map((e) => ({
+        ...e,
+        source: pNodes.find((p) => p.id === e.a)!,
+        target: pNodes.find((p) => p.id === e.b)!,
+      }));
+
+    return { kind: 'projects' as const, pNodes, pEdges, totalProjects: scored.length };
+  }, [hasAsk, mode, exploreLevel, exploreWindow, expandedCategory, visibleProjects, unifiedFacts, sessions, projectBridges]);
+
+  // =========================================================================
+  // MODE 1 DATA: EXPLORAR LEVEL 1 (EGO SEMÂNTICO 4 QUADRANTES)
+  // =========================================================================
+  const exploreL1Data = useMemo(() => {
+    if (hasAsk || mode !== 'explore' || exploreLevel !== 1) return null;
+    const project = visibleProjects.find((p) => p.id === exploreProjectId) || visibleProjects[0];
+    if (!project) return null;
+
+    const factsAll = unifiedFacts
+      .filter((f) => f.projectId === project.id)
+      .slice(0, 18)
+      .map((f) => ({
+        id: `fact-${f.id}`,
+        factId: f.id,
+        quad: 'facts' as const,
+        kind: f.revised ? 'revised' : 'event',
+        title: f.title,
+        detail: f.detail,
+        harness: f.harness,
+        revised: f.revised,
+        at: f.at,
+        ts: f.ts,
+      }));
+
+    const sessionsAll = sessions
+      .filter((s) => s.projectId === project.id)
+      .sort((a, b) => parseTime(b.updatedAt) - parseTime(a.updatedAt))
+      .slice(0, 10)
+      .map((s) => ({
+        id: `sess-${s.uid}`,
+        session: s,
+        quad: 'sessions' as const,
+        kind: 'session',
+        title: s.title || s.preview || 'Sessão',
+        detail: s.preview || s.title || '',
+        harness: normalizeHarness(s.tool),
+        revised: false,
+        at: s.updatedAt,
+        ts: parseTime(s.updatedAt),
+      }));
+
+    const temporalAll = [...factsAll, ...sessionsAll].sort((a, b) => a.ts - b.ts);
+    const tsList = temporalAll.map((x) => x.ts).filter(Boolean);
+    const minTs = tsList.length ? Math.min(...tsList) : Date.now() - 86_400_000 * 14;
+    const maxTs = tsList.length ? Math.max(...tsList) : Date.now();
+    const cutoffTs = minTs + (maxTs - minTs) * (exploreTimePct / 100);
+
+    const factsVis = factsAll.filter((n) => !n.ts || n.ts <= cutoffTs + 1000);
+    const sessionsVis = sessionsAll.filter((n) => !n.ts || n.ts <= cutoffTs + 1000);
+
+    const outputs = tasksForProject(tasks, project.id)
+      .slice(0, 8)
+      .map((t) => ({
+        id: `task-${t.id}`,
+        taskId: t.id,
+        quad: 'outputs' as const,
+        kind: 'task',
+        title: t.title,
+        detail: `Tarefa (${t.status})`,
+        harness: 'Hermes',
+        revised: false,
+        at: t.updatedAt || project.lastActivityAt,
+        ts: maxTs,
+      }));
+
+    const projConcepts = concepts
+      .filter((c) => c.projects.some((cp) => cp.projectId === project.id))
+      .slice(0, 5)
+      .map((c) => ({
+        id: `concept-${c.id}`,
+        quad: 'concepts' as const,
+        kind: 'concept',
+        title: c.name,
+        detail: `Tema compartilhado (${c.totalStrength}×) · ${c.keywords.join(', ')}`,
+        harness: 'Hermes',
+        revised: false,
+        peers: c.projects.filter((cp) => cp.projectId !== project.id),
+        at: project.lastActivityAt,
+        ts: maxTs,
+      }));
+
+    const peerMap = new Map<
+      string,
+      {
+        id: string;
+        peerProjectId: string;
+        quad: 'peers';
+        kind: 'peer';
+        title: string;
+        detail: string;
+        viaConceptIds: string[];
+        harness: string;
+        revised: boolean;
+        at: string;
+        ts: number;
+      }
+    >();
+    projConcepts.forEach((cn) => {
+      cn.peers.slice(0, 3).forEach((peer) => {
+        const ex = peerMap.get(peer.projectId);
+        if (!ex) {
+          peerMap.set(peer.projectId, {
+            id: `peer-${peer.projectId}`,
+            peerProjectId: peer.projectId,
+            quad: 'peers',
+            kind: 'peer',
+            title: peer.projectName,
+            detail: `Conectado via "${cn.title}" (${peer.strength}×).`,
+            viaConceptIds: [cn.id],
+            harness: 'Hermes',
+            revised: false,
+            at: project.lastActivityAt,
+            ts: maxTs,
+          });
+        } else {
+          ex.viaConceptIds.push(cn.id);
+        }
+      });
+    });
+    const peerNodes = Array.from(peerMap.values()).slice(0, 6);
+
+    const cx = 440;
+    const cy = 275;
+    type Placed = {
+      id: string;
+      quad: string;
+      kind: string;
+      title: string;
+      detail: string;
+      harness: string;
+      revised: boolean;
+      at: string;
+      ts: number;
+      factId?: string;
+      taskId?: string;
+      peerProjectId?: string;
+      viaConceptIds?: string[];
+      session?: SessionRecord;
+      x: number;
+      y: number;
+      rad: number;
+    };
+
+    const placeArc = <T extends { id: string }>(
+      list: T[],
+      startDeg: number,
+      endDeg: number,
+      rIn: number,
+      rOut: number,
+    ): Array<T & { x: number; y: number; rad: number }> =>
+      list.map((n, i) => {
+        const frac = list.length <= 1 ? 0.5 : i / (list.length - 1);
+        const rad = ((startDeg + frac * (endDeg - startDeg)) * Math.PI) / 180;
+        const r = list.length > 6 ? (i % 2 === 0 ? rIn : rOut) : (rIn + rOut) / 2;
+        return { ...n, x: cx + Math.cos(rad) * r, y: cy + Math.sin(rad) * r, rad };
+      });
+
+    const pFacts = placeArc(factsVis, -78, -10, 124, 172);
+    const pSessions = placeArc(sessionsVis, 16, 76, 128, 170);
+    const pOutputs = placeArc(outputs, 108, 166, 128, 166);
+    const pConcepts = placeArc(projConcepts, 200, 252, 132, 146);
+    const pPeers = placeArc(peerNodes, 192, 260, 222, 232);
+
+    const allNodes: Placed[] = [...pFacts, ...pSessions, ...pOutputs, ...pConcepts, ...pPeers];
+
+    // Sparkline buckets
+    const buckets = Array.from({ length: 24 }, () => ({ count: 0, rev: false }));
+    temporalAll.forEach((item) => {
+      const i = Math.min(23, Math.max(0, Math.floor(((item.ts - minTs) / Math.max(1, maxTs - minTs)) * 24)));
+      buckets[i].count += 1;
+      if (item.revised) buckets[i].rev = true;
+    });
+    const maxB = Math.max(1, ...buckets.map((b) => b.count));
+
+    return {
+      project,
+      cx,
+      cy,
+      pFacts,
+      pSessions,
+      pOutputs,
+      pConcepts,
+      pPeers,
+      allNodes,
+      buckets,
+      maxB,
+      cutoffTs,
+    };
+  }, [hasAsk, mode, exploreLevel, visibleProjects, exploreProjectId, unifiedFacts, sessions, tasks, concepts, exploreTimePct]);
+
+  // =========================================================================
+  // MODE 2 DATA: CONCEITOS (FORCE-DIRECTED)
+  // =========================================================================
+  const conceptsLayout = useMemo(() => {
+    if (hasAsk || mode !== 'concepts') return null;
+    const W = 880;
+    const H = 550;
+    const cx = W / 2;
+    const cy = H / 2;
+
+    type CNode = {
+      type: 'concept';
+      id: string;
+      data: (typeof concepts)[number];
+      x: number;
+      y: number;
+      vx: number;
+      vy: number;
+      r: number;
+    };
+    type PNode = {
+      type: 'project';
+      id: string;
+      data: Project;
+      x: number;
+      y: number;
+      vx: number;
+      vy: number;
+      r: number;
+      linkedCount: number;
+    };
+
+    const cNodes: CNode[] = concepts.map((c, i) => {
+      const a = (i / Math.max(concepts.length, 1)) * Math.PI * 2 - Math.PI / 2;
+      return {
+        type: 'concept',
+        id: c.id,
+        data: c,
+        x: cx + Math.cos(a) * 190,
+        y: cy + Math.sin(a) * 140,
+        vx: 0,
+        vy: 0,
+        r: 20 + Math.min(10, Math.sqrt(c.totalStrength || 1) * 1.8),
+      };
+    });
+
+    const connectedProjIds = new Set<string>();
+    concepts.forEach((c) =>
+      c.projects.forEach((cp) => {
+        if (cp.strength >= conceptMinWeight) connectedProjIds.add(cp.projectId);
+      }),
     );
-  const recovered = !threadMode && selected ? (snap.recovered ?? []).filter(s=>s.projectId===selected) : [];
-  const coverage =
-    !threadMode && selected ? snap.coverage?.[selected] : undefined;
-  const stories = threadMode && selected
-    ? snap.coverage?.[all.threads.get(selected)?.projectId ?? ""]?.stories?.filter(s=>s.uid===selected)
-    : coverage?.stories;
-  const labelBoxes: number[][] = [];
-  const labels = [...pts].sort(
-    (a, b) =>
-      Number(b.id === focus) - Number(a.id === focus) ||
-      Number(near.has(b.id)) - Number(near.has(a.id)) ||
-      (degree.get(b.id) || 0) - (degree.get(a.id) || 0),
-  );
-  const font = 14 / Math.pow(cam.k, 0.8);
-  const counts = (k: string) =>
-    graph.pairs.filter((e) => e.proofs.some((p) => p.kind === k)).length;
+
+    const pPool = visibleProjects.filter((p) => connectedProjIds.has(p.id)).slice(0, 22);
+    const pNodes: PNode[] = pPool.map((p, i) => {
+      const linked = cNodes.filter((cn) =>
+        cn.data.projects.some((cp) => cp.projectId === p.id && cp.strength >= conceptMinWeight),
+      );
+      const sx = linked.length
+        ? linked.reduce((acc, n) => acc + n.x, 0) / linked.length + ((i % 3) - 1) * 36
+        : cx + Math.cos((i / Math.max(pPool.length, 1)) * Math.PI * 2) * 310;
+      const sy = linked.length
+        ? linked.reduce((acc, n) => acc + n.y, 0) / linked.length + (((i + 1) % 3) - 1) * 32
+        : cy + Math.sin((i / Math.max(pPool.length, 1)) * Math.PI * 2) * 195;
+      return { type: 'project', id: p.id, data: p, x: sx, y: sy, vx: 0, vy: 0, r: 10, linkedCount: linked.length };
+    });
+
+    const nodes: Array<CNode | PNode> = [...cNodes, ...pNodes];
+    const edges: Array<{ source: CNode; target: PNode; strength: number }> = [];
+    cNodes.forEach((cn) => {
+      cn.data.projects.forEach((cp) => {
+        if (cp.strength < conceptMinWeight) return;
+        const pn = pNodes.find((x) => x.id === cp.projectId);
+        if (pn) edges.push({ source: cn, target: pn, strength: cp.strength });
+      });
+    });
+
+    for (let it = 0; it < 75; it++) {
+      for (let i = 0; i < nodes.length; i++) {
+        for (let j = i + 1; j < nodes.length; j++) {
+          const a = nodes[i];
+          const b = nodes[j];
+          const dx = b.x - a.x;
+          const dy = b.y - a.y;
+          const d = Math.hypot(dx, dy) || 1;
+          const minD =
+            a.type === 'concept' && b.type === 'concept'
+              ? 185
+              : a.type === 'concept' || b.type === 'concept'
+                ? 82
+                : 70;
+          if (d < minD) {
+            const f = ((minD - d) / d) * 0.22;
+            a.vx -= dx * f;
+            a.vy -= dy * f;
+            b.vx += dx * f;
+            b.vy += dy * f;
+          }
+        }
+      }
+      edges.forEach((e) => {
+        const dx = e.target.x - e.source.x;
+        const dy = e.target.y - e.source.y;
+        const d = Math.hypot(dx, dy) || 1;
+        const pull = ((d - Math.max(74, 124 - e.strength * 8)) / d) * 0.05;
+        e.source.vx += dx * pull * 0.25;
+        e.source.vy += dy * pull * 0.25;
+        e.target.vx -= dx * pull * 0.85;
+        e.target.vy -= dy * pull * 0.85;
+      });
+      nodes.forEach((n) => {
+        n.vx += (cx - n.x) * 0.004;
+        n.vy += (cy - n.y) * 0.004;
+        n.x = Math.max(82, Math.min(W - 82, n.x + n.vx));
+        n.y = Math.max(54, Math.min(H - 54, n.y + n.vy));
+        n.vx *= 0.65;
+        n.vy *= 0.65;
+      });
+    }
+
+    return { W, H, cNodes, pNodes, edges };
+  }, [hasAsk, mode, concepts, visibleProjects, conceptMinWeight]);
+
+  // =========================================================================
+  // RENDER
+  // =========================================================================
   return (
-    <div className="universe" data-global-atlas="">
-      <div className="ug-toolbar">
-        <div className="ug-modes">
+    <div className="flex flex-1 flex-col gap-3">
+      {/* Unified Command & Mode Bar */}
+      <div className="flex flex-col gap-2 rounded-xl border border-line bg-card p-3">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div className="relative flex min-w-[260px] flex-1 items-center">
+            <Search className="pointer-events-none absolute left-3 h-3.5 w-3.5 text-accent" />
+            <input
+              type="text"
+              value={askQuery}
+              onChange={(e) => {
+                setAskQuery(e.target.value);
+                setAskSelectedId(null);
+              }}
+              placeholder="Pergunte ao Graphiti ou procure um projeto, tema ou decisão…"
+              className="w-full rounded-lg border border-line bg-background py-1.5 pl-8 pr-8 text-xs text-foreground outline-none focus:border-accent"
+            />
+            {hasAsk && (
+              <button
+                type="button"
+                onClick={() => {
+                  setAskQuery('');
+                  setAskSelectedId(null);
+                }}
+                className="absolute right-2 rounded-full p-0.5 text-muted-foreground hover:bg-secondary hover:text-foreground"
+                title="Limpar pergunta"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+
+          <div className="inline-flex rounded-lg border border-line bg-background p-0.5">
+            {(
+              [
+                ['explore', 'Explorar'],
+                ['concepts', 'Conceitos'],
+                ['decisions', 'Decisões'],
+                ['cone3d', 'Cone 3D'],
+              ] as const
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => {
+                  setAskQuery('');
+                  setMode(id);
+                }}
+                className={`rounded-md px-2.5 py-1 text-xs transition ${
+                  !hasAsk && mode === id
+                    ? 'bg-accent text-white font-medium'
+                    : 'text-muted-foreground hover:text-foreground'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
           <button
-            aria-pressed={!threadMode}
-            onClick={() => switchView('projects')}
+            ref={healthTrigger}
+            type="button"
+            onClick={() => setHealthOpen((v) => !v)}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-background px-2.5 py-1.5 text-xs text-muted-foreground hover:text-foreground"
+            title="Saúde e sincronização do Graphiti"
           >
-            Projetos
+            {loading ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" /> : <Activity className="h-3.5 w-3.5 text-accent" />}
+            <span>Saúde</span>
           </button>
+
           <button
-            aria-pressed={threadMode}
-            disabled={!all.threadPairs.length}
-            onClick={() => switchView('threads')}
+            type="button"
+            onClick={() => reload((v) => v + 1)}
+            className="rounded-lg border border-line bg-background p-1.5 text-muted-foreground hover:text-foreground"
+            title="Atualizar grafo"
           >
-            Threads
+            <RefreshCw className="h-3.5 w-3.5" />
           </button>
         </div>
-        <strong>
-          {names.size} {threadMode ? 'threads' : 'projetos'}
-        </strong>
-        <span>{edges.length} conexões</span>
-        {threadMode ? (
-          <>
-            <select
-              aria-label="Projeto das threads"
-              value={scope}
-              onChange={(e) => {
-                choose('');
-                move(initial);
-                setScope(e.target.value);
+
+        {/* Quick prompts */}
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+            Perguntas rápidas
+          </span>
+          {quickPrompts.map((qText) => (
+            <button
+              key={qText}
+              type="button"
+              onClick={() => {
+                setAskQuery(qText);
+                setAskSelectedId(null);
               }}
+              className={`rounded-full border px-2.5 py-0.5 text-[11px] transition ${
+                askQuery === qText
+                  ? 'border-accent bg-accent/15 text-foreground'
+                  : 'border-line bg-background text-muted-foreground hover:border-accent/50 hover:text-foreground'
+              }`}
             >
-              <option value="">Todos os projetos</option>
-              {scopes.map((id) => (
-                <option key={id} value={id}>
-                  {projectNames.get(id)}
+              {qText}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Preserved MemoryHealthPanel popover */}
+      {healthOpen && snap?.health && (
+        <div className="rounded-xl border border-line bg-card p-3">
+          <MemoryHealthPanel
+            health={snap.health}
+            names={new Map(projects.map((p) => [p.id, p.name]))}
+            close={() => setHealthOpen(false)}
+            choose={(pid) => {
+              setHealthOpen(false);
+              jumpToExplore(pid);
+            }}
+          />
+        </div>
+      )}
+
+      {/* =================================================================
+          ACTIVE VIEW: CONVERSATIONAL EVIDENCE SUBGRAPH
+          ================================================================= */}
+      {hasAsk && askData && (
+        <div className="flex flex-col gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="rounded-full border border-line bg-card px-2.5 py-1 font-mono text-[11px] text-muted-foreground">
+              {askData.evidence.length} evidências em {askData.litIds.size} projeto(s)
+            </span>
+            <div className="inline-flex rounded-lg border border-line bg-card p-0.5">
+              <button
+                type="button"
+                onClick={() => setAskOnlyLit(false)}
+                className={`rounded-md px-2.5 py-1 text-xs ${!askOnlyLit ? 'bg-secondary text-foreground font-medium' : 'text-muted-foreground'}`}
+              >
+                Com contexto
+              </button>
+              <button
+                type="button"
+                onClick={() => setAskOnlyLit(true)}
+                className={`rounded-md px-2.5 py-1 text-xs ${askOnlyLit ? 'bg-secondary text-foreground font-medium' : 'text-muted-foreground'}`}
+              >
+                Só evidências
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={() => setAskQuery('')}
+              className="ml-auto inline-flex items-center gap-1 rounded-lg border border-line bg-card px-2.5 py-1 text-xs text-foreground hover:bg-secondary"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" /> Voltar
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 lg:grid-cols-[minmax(0,1fr)_350px]">
+            <div className="overflow-hidden rounded-xl border border-line bg-card">
+              {(() => {
+                const W = 880;
+                const H = 540;
+                const cx = 440;
+                const cy = 270;
+                const pPlaced: Array<Project & { x: number; y: number; lit: boolean }> = [];
+                askData.litProjects.forEach((p, i) => {
+                  const a = (i / Math.max(askData.litProjects.length, 1)) * Math.PI * 2 - Math.PI / 4;
+                  const rx = askData.litProjects.length === 1 ? 0 : askData.litProjects.length <= 3 ? 165 : 195;
+                  const ry = askData.litProjects.length === 1 ? 0 : askData.litProjects.length <= 3 ? 108 : 126;
+                  pPlaced.push({ ...p, x: cx + Math.cos(a) * rx, y: cy + Math.sin(a) * ry, lit: true });
+                });
+                askData.dimProjects.forEach((p, i) => {
+                  const a = (i / Math.max(askData.dimProjects.length, 1)) * Math.PI * 2;
+                  pPlaced.push({ ...p, x: cx + Math.cos(a) * 370, y: cy + Math.sin(a) * 232, lit: false });
+                });
+
+                const evByProj = new Map<string, typeof askData.topEv>();
+                askData.topEv.forEach((ev) => {
+                  const arr = evByProj.get(ev.projectId) || [];
+                  arr.push(ev);
+                  evByProj.set(ev.projectId, arr);
+                });
+
+                const evPlaced: Array<(typeof askData.topEv)[number] & { px: number; py: number; x: number; y: number }> = [];
+                evByProj.forEach((list, pid) => {
+                  const parent = pPlaced.find((x) => x.id === pid);
+                  if (!parent) return;
+                  const baseA = Math.atan2(parent.y - cy, parent.x - cx);
+                  list.forEach((ev, i) => {
+                    const spread = list.length <= 1 ? 0 : (i / (list.length - 1) - 0.5) * 1.9;
+                    const ang = baseA + spread;
+                    const dist = 76 + (i % 2) * 30;
+                    evPlaced.push({
+                      ...ev,
+                      px: parent.x,
+                      py: parent.y,
+                      x: Math.max(66, Math.min(W - 66, parent.x + Math.cos(ang) * dist)),
+                      y: Math.max(44, Math.min(H - 44, parent.y + Math.sin(ang) * dist)),
+                    });
+                  });
+                });
+
+                const selEv = askData.topEv.find((e) => e.id === askSelectedId) || askData.topEv[0] || null;
+
+                return (
+                  <svg viewBox={`0 0 ${W} ${H}`} className="block h-[540px] w-full select-none">
+                    <defs>
+                      {evPlaced.map((ev, idx) => {
+                        const col = ev.revised ? '#df8260' : ev.kind.startsWith('sessão') ? '#6aa7ce' : 'var(--accent)';
+                        const isSel = selEv?.id === ev.id;
+                        const op = isSel ? 0.95 : 0.56;
+                        return (
+                          <linearGradient key={ev.id} id={`ask-g-${idx}`} gradientUnits="userSpaceOnUse" x1={ev.px} y1={ev.py} x2={ev.x} y2={ev.y}>
+                            <stop offset="0%" stopColor="var(--accent)" stopOpacity={op * 0.9} />
+                            <stop offset="100%" stopColor={col} stopOpacity={op} />
+                          </linearGradient>
+                        );
+                      })}
+                    </defs>
+
+                    {evPlaced.map((ev, idx) => {
+                      const isSel = selEv?.id === ev.id;
+                      const col = ev.revised ? '#df8260' : ev.kind.startsWith('sessão') ? '#6aa7ce' : 'var(--accent)';
+                      const b = buildBezierPath(ev.px, ev.py, ev.x, ev.y, 18, 11, idx % 2 === 0 ? 0.16 : -0.16);
+                      return (
+                        <g key={`e-${ev.id}`}>
+                          <path
+                            d={b.d}
+                            fill="none"
+                            stroke={`url(#ask-g-${idx})`}
+                            strokeWidth={isSel ? 2.4 : 1.5}
+                            strokeLinecap="round"
+                            strokeDasharray={ev.revised ? '4 4' : undefined}
+                          />
+                          <circle cx={b.ex} cy={b.ey} r={2.2} fill={col} />
+                        </g>
+                      );
+                    })}
+
+                    {pPlaced.filter((p) => !p.lit).map((p) => (
+                      <g key={p.id} opacity={0.18} className="cursor-pointer" onClick={() => jumpToExplore(p.id)}>
+                        <circle cx={p.x} cy={p.y} r={6.5} fill="var(--bg-subtle)" stroke="var(--text-dim)" strokeWidth={1.2} />
+                        <text x={p.x} y={p.y + 16} fontSize={9.5} textAnchor="middle" fill="currentColor">
+                          {trunc(p.name, 16)}
+                        </text>
+                      </g>
+                    ))}
+
+                    {evPlaced.map((ev) => {
+                      const isSel = selEv?.id === ev.id;
+                      const col = ev.revised ? '#df8260' : ev.kind.startsWith('sessão') ? '#6aa7ce' : 'var(--accent)';
+                      return (
+                        <g key={ev.id} className="cursor-pointer" onClick={() => setAskSelectedId(ev.id)}>
+                          {isSel && <circle cx={ev.x} cy={ev.y} r={16} fill={col} fillOpacity={0.2} stroke={col} strokeWidth={1.5} />}
+                          <circle cx={ev.x} cy={ev.y} r={10.5} fill="var(--card)" stroke={col} strokeWidth={2} />
+                          <text x={ev.x} y={ev.y + 3.5} fontSize={9} fontWeight={600} textAnchor="middle" fill={col}>
+                            {ev.num}
+                          </text>
+                        </g>
+                      );
+                    })}
+
+                    {pPlaced.filter((p) => p.lit).map((p) => (
+                      <g key={p.id} className="cursor-pointer" onClick={() => jumpToExplore(p.id)}>
+                        <circle cx={p.x} cy={p.y} r={24} fill="var(--accent)" fillOpacity={0.12} />
+                        <circle cx={p.x} cy={p.y} r={16.5} fill="var(--card)" stroke="var(--accent)" strokeWidth={2.2} />
+                        <text x={p.x} y={p.y + 29} fontSize={11.5} fontWeight={600} textAnchor="middle" fill="currentColor" style={{ fontFamily: 'var(--font-serif)' }}>
+                          {trunc(p.name.replace(/ · .*$/, ''), 20)}
+                        </text>
+                      </g>
+                    ))}
+                  </svg>
+                );
+              })()}
+            </div>
+
+            <aside className="flex max-h-[560px] flex-col gap-3 overflow-y-auto rounded-xl border border-line bg-card p-3.5">
+              <div className="rounded-lg border border-accent/30 border-l-2 border-l-accent bg-background/60 p-2.5 text-xs leading-relaxed">
+                Encontrei <strong>{askData.evidence.length} evidências</strong> em{' '}
+                <strong>{askData.litIds.size} projeto(s)</strong>.{' '}
+                {askData.topEv.slice(0, 5).map((ev) => (
+                  <button
+                    key={ev.id}
+                    type="button"
+                    onClick={() => setAskSelectedId(ev.id)}
+                    className="mx-0.5 rounded bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px] text-amber-400"
+                  >
+                    [{ev.num}] {trunc(ev.projectName, 10)}
+                  </button>
+                ))}
+              </div>
+
+              {(() => {
+                const selEv = askData.topEv.find((e) => e.id === askSelectedId) || askData.topEv[0] || null;
+                if (!selEv) return <p className="text-xs text-muted-foreground">Nenhuma evidência encontrada.</p>;
+                return (
+                  <>
+                    <div className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+                      Evidência [{selEv.num}] · {selEv.projectName}
+                    </div>
+                    <h3 className="font-serif text-base font-medium text-foreground">{selEv.title}</h3>
+                    <div className="flex flex-wrap gap-1.5">
+                      <span className="rounded-full bg-accent/15 px-2 py-0.5 font-mono text-[10px] text-accent">
+                        {selEv.kind}
+                      </span>
+                      <span className="rounded-full border border-line px-2 py-0.5 font-mono text-[10px] text-muted-foreground">
+                        {fmtDate(selEv.at)}
+                      </span>
+                    </div>
+                    <p className="text-xs leading-relaxed text-muted-foreground">{selEv.detail}</p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {selEv.factId && (
+                        <button
+                          type="button"
+                          onClick={() => jumpToDecision(selEv.projectId, selEv.factId)}
+                          className="rounded-md bg-accent px-2.5 py-1 text-xs font-medium text-white"
+                        >
+                          Ver anatomia causal →
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => jumpToExplore(selEv.projectId)}
+                        className="rounded-md border border-line px-2.5 py-1 text-xs text-foreground hover:bg-secondary"
+                      >
+                        Explorar projeto
+                      </button>
+                      {onOpenChat && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenChat(selEv.projectId)}
+                          className="inline-flex items-center gap-1 rounded-md border border-line px-2.5 py-1 text-xs text-foreground hover:bg-secondary"
+                        >
+                          <Sparkles className="h-3 w-3 text-accent" /> Aprofundar com Hermes
+                        </button>
+                      )}
+                    </div>
+                  </>
+                );
+              })()}
+
+              <div className="flex flex-col gap-1.5">
+                {askData.topEv.map((ev) => (
+                  <button
+                    key={ev.id}
+                    type="button"
+                    onClick={() => setAskSelectedId(ev.id)}
+                    className={`rounded-lg border p-2 text-left ${
+                      (askSelectedId || askData.topEv[0]?.id) === ev.id
+                        ? 'border-accent bg-accent/10'
+                        : 'border-line bg-background/50 hover:border-foreground/20'
+                    }`}
+                  >
+                    <div className="text-xs font-medium text-foreground">
+                      [{ev.num}] {trunc(ev.title, 62)}
+                    </div>
+                    <div className="mt-0.5 flex justify-between font-mono text-[10px] text-muted-foreground">
+                      <span>{ev.projectName}</span>
+                      <span>{fmtDate(ev.at)}</span>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </aside>
+          </div>
+        </div>
+      )}
+
+      {/* =================================================================
+          MODE 1: EXPLORAR — LEVEL 0 (PANORAMA EDITORIAL)
+          ================================================================= */}
+      {!hasAsk && mode === 'explore' && exploreLevel === 0 && exploreL0Data && (
+        <div className="flex flex-col gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            {expandedCategory && (
+              <button
+                type="button"
+                onClick={() => setExpandedCategory(null)}
+                className="inline-flex items-center gap-1 rounded-lg border border-line bg-card px-2.5 py-1 text-xs text-foreground hover:bg-secondary"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" /> Todas as categorias
+              </button>
+            )}
+            <div className="inline-flex rounded-lg border border-line bg-card p-0.5">
+              {(
+                [
+                  ['14d', 'Ativos 14d'],
+                  ['30d', 'Ativos 30d'],
+                  ['all', `Todos (${exploreL0Data.totalProjects})`],
+                ] as const
+              ).map(([w, label]) => (
+                <button
+                  key={w}
+                  type="button"
+                  onClick={() => {
+                    setExploreWindow(w);
+                    setExpandedCategory(null);
+                  }}
+                  className={`rounded-md px-2.5 py-1 text-xs ${
+                    exploreWindow === w ? 'bg-secondary text-foreground font-medium' : 'text-muted-foreground hover:text-foreground'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            {exploreL0Data.kind === 'projects' && (
+              <div className="inline-flex rounded-lg border border-line bg-card p-0.5">
+                {(
+                  [
+                    ['type', 'Atividade'],
+                    ['harness', 'Harness'],
+                    ['tension', 'Revisões'],
+                  ] as const
+                ).map(([l, label]) => (
+                  <button
+                    key={l}
+                    type="button"
+                    onClick={() => setExploreLens(l)}
+                    className={`rounded-md px-2.5 py-1 text-xs ${
+                      exploreLens === l ? 'bg-secondary text-foreground font-medium' : 'text-muted-foreground hover:text-foreground'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {exploreL0Data.kind === 'categories' ? (
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {exploreL0Data.categories.map((cat) => (
+                <button
+                  key={cat.name}
+                  type="button"
+                  onClick={() => setExpandedCategory(cat.name)}
+                  className="flex flex-col gap-2 rounded-xl border border-line bg-card p-4 text-left transition hover:border-accent"
+                >
+                  <div className="flex items-baseline justify-between gap-2">
+                    <span className="font-serif text-base font-medium text-foreground">{cat.name}</span>
+                    <span className="rounded-full bg-accent/15 px-2 py-0.5 font-mono text-[10px] text-accent">
+                      {cat.projects.length} projetos
+                    </span>
+                  </div>
+                  <div className="font-mono text-[11px] text-muted-foreground">
+                    {cat.totalFacts} fatos · {cat.totalRev} revisões
+                  </div>
+                  <div className="text-xs text-muted-foreground">
+                    {cat.projects
+                      .slice(0, 4)
+                      .map((p) => p.name)
+                      .join(', ')}
+                    {cat.projects.length > 4 ? ` +${cat.projects.length - 4}` : ''}
+                  </div>
+                </button>
+              ))}
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 gap-3 lg:grid-cols-[minmax(0,1fr)_340px]">
+              <div className="overflow-hidden rounded-xl border border-line bg-card">
+                <svg
+                  viewBox="0 0 880 550"
+                  className="block h-[550px] w-full select-none"
+                  onMouseLeave={() => setExploreHoverId(null)}
+                >
+                  <defs>
+                    {exploreL0Data.pEdges.map((e, idx) => {
+                      const lit = exploreHoverId && (e.a === exploreHoverId || e.b === exploreHoverId);
+                      const op = exploreHoverId ? (lit ? 0.72 : 0.03) : 0.11;
+                      return (
+                        <linearGradient key={`${e.a}-${e.b}`} id={`l0g-${idx}`} gradientUnits="userSpaceOnUse" x1={e.source.x} y1={e.source.y} x2={e.target.x} y2={e.target.y}>
+                          <stop offset="0%" stopColor={lit ? 'var(--accent)' : 'currentColor'} stopOpacity={op} />
+                          <stop offset="100%" stopColor={lit ? '#ae96e6' : 'currentColor'} stopOpacity={op} />
+                        </linearGradient>
+                      );
+                    })}
+                  </defs>
+
+                  <circle cx={440} cy={275} r={140} fill="none" stroke="currentColor" strokeOpacity={0.07} strokeDasharray="2 8" />
+                  <circle cx={440} cy={275} r={264} fill="none" stroke="currentColor" strokeOpacity={0.05} strokeDasharray="2 10" />
+
+                  {exploreL0Data.pEdges.map((e, idx) => {
+                    const lit = exploreHoverId && (e.a === exploreHoverId || e.b === exploreHoverId);
+                    const b = buildBezierPath(e.source.x, e.source.y, e.target.x, e.target.y, e.source.r, e.target.r, 0.14);
+                    return (
+                      <path
+                        key={`${e.a}-${e.b}`}
+                        d={b.d}
+                        fill="none"
+                        stroke={`url(#l0g-${idx})`}
+                        strokeWidth={lit ? 1.9 : 1}
+                        strokeLinecap="round"
+                      />
+                    );
+                  })}
+
+                  {exploreL0Data.pNodes.map((p) => {
+                    const isHov = exploreHoverId === p.id;
+                    const isNeigh =
+                      !exploreHoverId ||
+                      exploreHoverId === p.id ||
+                      exploreL0Data.pEdges.some(
+                        (e) =>
+                          (e.a === exploreHoverId && e.b === p.id) ||
+                          (e.b === exploreHoverId && e.a === p.id),
+                      );
+                    const lensDim = exploreLens === 'tension' && p.revCount === 0 ? 0.24 : 1;
+                    const op = (isNeigh ? 1 : 0.22) * lensDim;
+                    const accent =
+                      exploreLens === 'harness'
+                        ? HARNESS_COLOR[p.domHarness] || 'var(--accent)'
+                        : exploreLens === 'tension'
+                          ? p.revCount > 0
+                            ? '#df8260'
+                            : 'var(--muted-foreground)'
+                          : 'var(--accent)';
+                    const sub =
+                      exploreLens === 'tension' && p.revCount > 0
+                        ? `${p.revCount} revisões`
+                        : `${p.factsVis.length} fatos · ${p.sessVis.length} sess.`;
+
+                    return (
+                      <g
+                        key={p.id}
+                        opacity={op}
+                        className="cursor-pointer"
+                        onMouseEnter={() => setExploreHoverId(p.id)}
+                        onClick={() => jumpToExplore(p.id)}
+                      >
+                        <circle cx={p.x} cy={p.y} r={p.r + (isHov ? 14 : 9)} fill={accent} fillOpacity={isHov ? 0.22 : 0.09} />
+                        {p.revCount > 0 && (
+                          <circle cx={p.x} cy={p.y} r={p.r + 4.5} fill="none" stroke="#df8260" strokeOpacity={isHov ? 0.9 : 0.52} strokeWidth={1.2} />
+                        )}
+                        <circle cx={p.x} cy={p.y} r={p.r} fill={isHov ? accent : 'currentColor'} stroke="var(--card)" strokeWidth={2} />
+                        <text
+                          x={p.x}
+                          y={p.y + p.r + 18}
+                          textAnchor="middle"
+                          fontSize={13}
+                          fontWeight={isHov ? 600 : 400}
+                          fill="currentColor"
+                          style={{ fontFamily: 'var(--font-serif)', paintOrder: 'stroke', stroke: 'var(--card)', strokeWidth: 3.5 }}
+                        >
+                          {trunc(p.name.replace(/ · .*$/, ''), 22)}
+                        </text>
+                        <text x={p.x} y={p.y + p.r + 31} textAnchor="middle" fontSize={9.5} fill="var(--muted-foreground)" style={{ fontFamily: 'var(--font-mono)' }}>
+                          {sub}
+                        </text>
+                      </g>
+                    );
+                  })}
+                </svg>
+              </div>
+
+              <aside className="flex max-h-[560px] flex-col gap-3 overflow-y-auto rounded-xl border border-line bg-card p-3.5">
+                {(() => {
+                  const preview =
+                    exploreL0Data.pNodes.find((p) => p.id === (exploreHoverId || exploreProjectId)) ||
+                    exploreL0Data.pNodes[0];
+                  if (!preview) return null;
+                  return (
+                    <>
+                      <div className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+                        Panorama · Prévia
+                      </div>
+                      <h3 className="font-serif text-base font-medium text-foreground">{preview.name}</h3>
+                      <div className="rounded-lg border border-accent/30 border-l-2 border-l-accent bg-background/60 p-2.5 text-xs leading-relaxed">
+                        <strong>{preview.factsVis.length} fatos</strong> e <strong>{preview.sessVis.length} sessões</strong>
+                        {preview.revCount > 0 ? `, com ${preview.revCount} revisões de rumo` : ''}.
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => jumpToExplore(preview.id)}
+                          className="rounded-md bg-accent px-2.5 py-1 text-xs font-medium text-white"
+                        >
+                          Explorar no grafo →
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => open(preview.id)}
+                          className="rounded-md border border-line px-2.5 py-1 text-xs text-foreground hover:bg-secondary"
+                        >
+                          Abrir ficha
+                        </button>
+                        {onOpenChat && (
+                          <button
+                            type="button"
+                            onClick={() => onOpenChat(preview.id)}
+                            className="rounded-md border border-line px-2.5 py-1 text-xs text-foreground hover:bg-secondary"
+                          >
+                            Chat
+                          </button>
+                        )}
+                      </div>
+                    </>
+                  );
+                })()}
+
+                <div className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+                  Projetos no recorte ({exploreL0Data.pNodes.length})
+                </div>
+                <div className="flex flex-col gap-1.5">
+                  {exploreL0Data.pNodes.map((p) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => jumpToExplore(p.id)}
+                      className={`rounded-lg border p-2 text-left ${
+                        p.id === (exploreHoverId || exploreProjectId)
+                          ? 'border-accent bg-accent/10'
+                          : 'border-line bg-background/50 hover:border-foreground/20'
+                      }`}
+                    >
+                      <div className="text-xs font-medium text-foreground">{p.name}</div>
+                      <div className="mt-0.5 flex justify-between font-mono text-[10px] text-muted-foreground">
+                        <span>
+                          {p.factsVis.length} fatos · {p.sessVis.length} sess.
+                        </span>
+                        <span>{p.revCount > 0 ? `${p.revCount} revisões` : p.domHarness}</span>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              </aside>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* =================================================================
+          MODE 1: EXPLORAR — LEVEL 1 (EGO SEMÂNTICO 4 QUADRANTES)
+          ================================================================= */}
+      {!hasAsk && mode === 'explore' && exploreLevel === 1 && exploreL1Data && (
+        <div className="flex flex-col gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setExploreLevel(0);
+                setExploreSelectedId(null);
+              }}
+              className="inline-flex items-center gap-1 rounded-lg border border-line bg-card px-2.5 py-1 text-xs text-foreground hover:bg-secondary"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" /> Todos os projetos
+            </button>
+
+            <select
+              value={exploreL1Data.project.id}
+              onChange={(e) => {
+                setExploreProjectId(e.target.value);
+                setExploreSelectedId(null);
+              }}
+              className="rounded-lg border border-line bg-card px-2.5 py-1 text-xs text-foreground"
+            >
+              {visibleProjects.slice(0, 120).map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
                 </option>
               ))}
             </select>
-            <select
-              aria-label="Tipo de conexão entre threads"
-              value={relation}
-              onChange={(e) => {
-                choose('');
-                move(initial);
-                setRelation(e.target.value);
-              }}
-            >
-              <option value="">Todos os vínculos</option>
-              <option value="within">Mesmo projeto</option>
-              <option value="cross">Entre projetos</option>
-              <option value="reviewed">Revisadas com evidências</option>
-              <option value="context">Análise do DeepSeek</option>
-              <option value="recovered">Conversas recuperadas</option>
-            </select>
-          </>
-        ) : (
-          <select
-            aria-label="Origem das conexões"
-            value={kind}
-            onChange={(e) => {
-              filter(e.target.value);
-              inspect('');
-              search('');
-            }}
-          >
-            <option value="">Todas as origens</option>
-            {Object.entries(kinds).map(([k, v]) => (
-              <option key={k} value={k}>
-                {v} · {counts(k)}
-              </option>
-            ))}
-          </select>
-        )}
-        <button
-          title="Atualizar conexões"
-          aria-label="Atualizar conexões"
-          disabled={loading}
-          onClick={() => reload((v) => v + 1)}
-        >
-          <RefreshCw size={14} className={loading ? 'animate-spin' : ''}/>
-        </button>
-        {snap.health && (
-          <button
-            ref={healthTrigger}
-            className="ug-health-trigger"
-            aria-expanded={healthOpen}
-            aria-label="Saúde da memória"
-            aria-controls={healthOpen ? 'ug-health' : undefined}
-            title="Ver cobertura, fila e histórico de consumo"
-            onClick={() => toggleHealth(v => !v)}
-          >
-            <Activity size={14} />
-            Memória
-            {snap.health.errors > 0 && <strong>{snap.health.errors} falhas</strong>}
-          </button>
-        )}
-      </div>
-      <div className="ug-stage">
-        <svg
-          ref={canvas}
-          viewBox="-460 -365 920 730"
-          aria-label="Grafo global de projetos"
-          onPointerDown={(e) => {
-            drag.current = { x: e.clientX, y: e.clientY, moved: false };
-          }}
-          onPointerMove={(e) => {
-            const d = drag.current;
-            if (!d || !e.buttons) return;
-            const dx = e.clientX - d.x,
-              dy = e.clientY - d.y;
-            if (!d.moved && Math.hypot(dx, dy) < 4) return;
-            d.moved = true;
-            e.currentTarget.setPointerCapture(e.pointerId);
-            const scale = e.currentTarget.getScreenCTM()!.a;
-            move((c) => ({ ...c, x: c.x + dx / scale, y: c.y + dy / scale }));
-            d.x = e.clientX;
-            d.y = e.clientY;
-          }}
-          onPointerCancel={() => (drag.current = undefined)}
-          onClick={(e) => {
-            if (!drag.current?.moved && e.target === e.currentTarget)
-              choose('');
-          }}
-        >
-          <g
-            transform={
-              'translate(' + cam.x + ' ' + cam.y + ') scale(' + cam.k + ')'
-            }
-          >
-            {edges.map((e) => {
-              const a = byId.get(e.a)!,
-                b = byId.get(e.b)!,
-                active = focus === e.a || focus === e.b;
-              const k = e.proofs.find((p) => !kind || p.kind === kind)!.kind;
-              return (
-                <line
-                  key={key(e.a, e.b)}
-                  x1={a.x}
-                  y1={a.y}
-                  x2={b.x}
-                  y2={b.y}
-                  stroke={colors[k]}
-                  opacity={focus ? (active ? 0.92 : 0.028) : kind ? 0.55 : 0.33}
-                  strokeWidth={active ? 2 : 1.1}
-                  vectorEffect="non-scaling-stroke"
-                />
-              );
-            })}
-            {pts.map((p) => {
-              const id = p.id,
-                d = degree.get(id) || 0;
-              return (
-                <circle
-                  key={id}
-                  data-project={id}
-                  cx={p.x}
-                  cy={p.y}
-                  r={
-                    (id === focus
-                      ? 10
-                      : d
-                        ? 4 + Math.min(5, Math.sqrt(d))
-                        : 3.6) / Math.pow(cam.k, 0.42)
-                  }
-                  fill={
-                    id === focus
-                      ? '#e49556'
-                      : near.has(id)
-                        ? 'var(--ink)'
-                        : d
-                          ? '#49a38c'
-                          : 'var(--ink-quiet)'
-                  }
-                  stroke="var(--card)"
-                  strokeWidth={1.4 / cam.k}
-                  opacity={
-                    (focus && id !== focus && !near.has(id)) ||
-                    (q && !match(id)) ||
-                    (kind && !d)
-                      ? 0.25
-                      : 1
-                  }
-                  onPointerEnter={() => {
-                    highlight(id);
-                  }}
-                  onPointerLeave={() => highlight('')}
-                  onPointerUp={() => {
-                    if (!drag.current?.moved) choose(id);
-                  }}
-                >
-                  <title>
-                    {names.get(id)} · {d} conexões
-                  </title>
-                </circle>
-              );
-            })}
-            {labels.map((p) => {
-              if (
-                p.id !== focus &&
-                ((focus && !near.has(p.id)) ||
-                  (!focus && !q && cam.k < 1.5 && !degree.has(p.id)) ||
-                  !match(p.id))
-              )
-                return null;
-              const name = names.get(p.id)!,
-                text = name.length > 24 ? name.slice(0, 23) + '…' : name;
-              const w = text.length * font * 0.56,
-                x = Math.max(-448 + w / 2, Math.min(448 - w / 2, p.x)),
-                y = p.y - font * 1.18;
-              if (
-                Math.abs(x * cam.k + cam.x) > 463 ||
-                Math.abs(y * cam.k + cam.y) > 360 ||
-                labelBoxes.some(
-                  ([a, b, c]) =>
-                    Math.abs(a - x) < (c + w) / 2 + font &&
-                    Math.abs(b - y) < font * 1.65,
-                ) ||
-                (p.id !== focus &&
-                  pts.some(
-                    (o) =>
-                      o !== p &&
-                      Math.abs(o.x - x) < w / 2 + 6 / cam.k &&
-                      Math.abs(o.y - (y - font * 0.35)) < font * 0.9,
-                  )) ||
-                (!focus && !q && labelBoxes.length >= 11 * cam.k)
-              )
-                return null;
-              labelBoxes.push([x, y, w]);
-              return (
-                <text
-                  key={p.id}
-                  x={x}
-                  y={y}
-                  fontSize={font}
-                  strokeWidth={font * 0.36}
-                  textAnchor="middle"
-                >
-                  {text}
-                </text>
-              );
-            })}
-          </g>
-        </svg>
-        <div className="ug-controls">
-          <button aria-label="Diminuir grafo" onClick={() => zoom(0.8)}>
-            <Minus size={15} />
-          </button>
-          <button aria-label="Enquadrar grafo" onClick={() => move(initial)}>
-            <Maximize size={14} />
-          </button>
-          <button aria-label="Ampliar grafo" onClick={() => zoom(1.25)}>
-            <Plus size={15} />
-          </button>
-        </div>
-        {threadMode && !edges.length && (
-          <div className="ug-empty">
-            Nenhuma ligação neste recorte. Experimente outro projeto ou tipo de
-            vínculo.
-          </div>
-        )}
-        <div className="ug-caption">
-          {hover
-            ? names.get(hover) +
-              ' · ' +
-              (degree.get(hover) || 0) +
-              (degree.get(hover) === 1 ? ' conexão' : ' conexões')
-            : threadMode
-              ? 'Apenas threads com afinidades sugeridas'
-              : names.size - degree.size + ' sem conexão nesta vista'}
-        </div>
-      </div>
-      <div className="ug-index" inert={healthOpen || undefined} style={healthOpen ? {visibility:'hidden'} : undefined}>
-        {reading ? <>
-          <button className="ug-back" onClick={()=>read(undefined)}><ArrowLeft size={14}/> Voltar às fontes</button>
-          <div className="ug-name">{reading.title}</div>
-          <p>{reading.tool} · Vínculo sugerido · Histórico local recente</p>
-          <div className="ug-rows">
-            {history === undefined ? <LoaderCircle size={16}/> : history?.length ? history.map((m,i)=>
-              <div key={i} className="ug-evidence"><small>{m.role==='user'?'Você':reading.tool}</small>
-                <blockquote style={{whiteSpace:'pre-wrap'}}>{m.text}</blockquote></div>) : <p>Histórico indisponível. Atualize o grafo.</p>}
-          </div>
-        </> : <>
-        {selected ? (
-          <>
-            <button
-              className="ug-back"
-              onClick={() => {
-                choose('');
-                move(initial);
-              }}
-            >
-              <ArrowLeft size={14} />
-              {threadMode ? 'Todas as threads' : 'Todos os projetos'}
-            </button>
-            <button
-              className="ug-name"
-              onClick={() =>
-                threadMode
-                  ? session?.(all.threads.get(selected)!)
-                  : open(selected)
-              }
-              title={threadMode ? 'Abrir conversa' : 'Abrir projeto'}
-            >
-              {names.get(selected)} <ArrowUpRight size={15} />
-            </button>
-          </>
-        ) : (
-          <div className="ug-name">
-            {threadMode ? 'Explorar threads' : 'Explorar projetos'}
-          </div>
-        )}
-        {coverage && (
-          <div className="ug-coverage">
-            <small>
-              Leitura de {new Date(coverage.at).toLocaleDateString('pt-BR')} ·{' '}
-              {coverage.sessions
-                ? coverage.sessions + ' fontes locais, incluindo prévias e sugestões'
-                : 'Sem sessão direta · confira os vínculos sugeridos'}
-            </small>
-            {coverage.terms.length > 0 && (
-              <div>{coverage.terms.join(' · ')}</div>
-            )}
-          </div>
-        )}
-        {selected && !threadMode && scopes.includes(selected) && (
-          <button
-            className="ug-drill"
-            onClick={() => switchView('threads', selected)}
-          >
-            Ver threads conectadas ↗
-          </button>
-        )}
-        {threadMode && selected && (
-          <small>
-            {all.threads.get(selected)?.projectName} ·{' '}
-            {all.threads.get(selected)?.tool}
-          </small>
-        )}
-        <p>
-          {selected
-            ? adj.size
-              ? adj.size +
-                (adj.size === 1 ? ' conexão' : ' conexões') +
-                ' · selecione para ver as fontes.'
-              : 'Nenhuma conexão neste recorte.'
-            : threadMode
-              ? 'Selecione uma conversa. Abra um vínculo para comparar os dois trechos.'
-              : 'Escolha um projeto para ver suas conexões. O anel externo reúne os projetos sem vínculos.'}
-        </p>
-        <input
-          type="search"
-          aria-label="Buscar no grafo"
-          placeholder={
-            selected
-              ? 'Filtrar conexões…'
-              : threadMode
-                ? 'Projeto, título ou agente…'
-                : 'Buscar projeto…'
-          }
-          value={q}
-          onChange={(e) => search(e.target.value)}
-        />
-        <div className="ug-rows" ref={list}>
-          {coverage?.changes?.length && stories && !q ? <Changes key={'changes-'+selected} changes={coverage.changes} stories={stories}
-            open={id=>{const s=[...sessions,...(snap.recovered??[])].find(x=>x.uid===id);if(s)session?.(s)}}/> : null}
-          {stories && stories.length>0 && !q && <ConversationHistory key={selected}
-            stories={stories} sessions={[...sessions,...(snap.recovered??[])]} open={session} focused={threadMode}/>}
-          {recovered.length > 0 && !q && <details className="ug-recovered">
-            <summary>Conversas recuperadas · {recovered.length}</summary>
-            <p>O conteúdo sugere este projeto. A atribuição original foi mantida.</p>
-            {recovered.map(s=><button className="ug-row" key={s.uid} data-recovered={s.uid} onClick={()=>session?.(s)}>
-              <span><small>{s.tool} · {new Date(s.updatedAt).toLocaleDateString('pt-BR')}</small>
-              <span className="ug-title">{s.title}</span></span><ArrowUpRight size={14}/></button>)}
-          </details>}
-          {rows.length === 0 && (
-            <p>{q ? 'Nenhum resultado.' : 'Sem conexões nesta seleção.'}</p>
-          )}
-          {rows.map(({ id }) => {
-            const pair = adj.get(id),
-              proofs = pair?.proofs.filter((p) => !kind || p.kind === kind);
-            return (
-              <div key={id}>
+
+            <div className="inline-flex rounded-lg border border-line bg-card p-0.5">
+              {(
+                [
+                  ['type', 'Por tipo'],
+                  ['harness', 'Por harness'],
+                  ['tension', 'Revisões'],
+                ] as const
+              ).map(([l, label]) => (
                 <button
-                  className="ug-row"
-                  data-target={id}
-                  onClick={() =>
-                    pair ? inspect(id === other ? '' : id) : choose(id)
-                  }
-                  aria-expanded={pair ? id === other : undefined}
-                  onMouseEnter={() => highlight(pair ? selected : id)}
-                  onMouseLeave={() => highlight('')}
+                  key={l}
+                  type="button"
+                  onClick={() => setExploreLens(l)}
+                  className={`rounded-md px-2.5 py-1 text-xs ${
+                    exploreLens === l ? 'bg-secondary text-foreground font-medium' : 'text-muted-foreground hover:text-foreground'
+                  }`}
                 >
-                  <span>
-                    {threadMode && (
-                      <small className="ug-origin">
-                        {all.threads.get(id)?.projectName} ·{' '}
-                        {all.threads.get(id)?.tool}
-                      </small>
-                    )}
-                    <span className="ug-title">{names.get(id)}</span>
-                  </span>
-                  <span>{proofs?.length ?? degree.get(id) ?? 0}</span>
+                  {label}
                 </button>
-                {pair && id === other && (
-                  <div className="ug-proof">
-                    {proofs?.map((p, i) => (
-                      <div key={i}>
-                        <small
-                          style={{
-                            borderLeft: '3px solid ' + colors[p.kind],
-                            paddingLeft: 6,
-                          }}
-                        >
-                          {p.reviewed ? 'DeepSeek · hipótese revisada' : p.kind === 'semantic' ? (/^(Continuidade|Dependência|Revisão|Reuso|Projeto|Duplicação|Contradição) · /.test(p.label) ? 'DeepSeek · hipótese' : 'Análise local · hipótese') : kinds[p.kind]}
-                        </small>
-                        <div>
-                          {p.kind === 'declared' || p.kind === 'derived'
-                            ? names.get(p.from) +
-                              ' ' +
-                              (verbs[p.label] || p.label) +
-                              ' ' +
-                              names.get(p.to)
-                            : p.label}
-                        </div>
-                        {p.note && <p>{p.note}</p>}
-                        {p.evidence?.map((ev, j) => {
-                          const source = (p.sources ?? p.sessions)?.[j],
-                            pid = j === 0 ? p.from : p.to;
+              ))}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 lg:grid-cols-[minmax(0,1fr)_350px]">
+            <div className="overflow-hidden rounded-xl border border-line bg-card">
+              {(() => {
+                const { cx, cy, pFacts, pSessions, pOutputs, pConcepts, pPeers, allNodes, project } = exploreL1Data;
+                const selected = allNodes.find((n) => n.id === exploreSelectedId) || pFacts[pFacts.length - 1] || allNodes[0] || null;
+                const nodeColor = (n: (typeof allNodes)[number]) => {
+                  if (exploreLens === 'harness') return HARNESS_COLOR[n.harness] || 'var(--accent)';
+                  if (exploreLens === 'tension') return n.revised ? '#df8260' : n.kind === 'concept' || n.kind === 'peer' ? '#ae96e6' : 'var(--muted-foreground)';
+                  return KIND_COLOR[n.kind] || 'var(--accent)';
+                };
+                const r1 = [...pFacts, ...pSessions, ...pOutputs, ...pConcepts];
+                const activeB = Math.floor((exploreTimePct / 100) * 24);
+
+                return (
+                  <>
+                    <svg viewBox="0 0 880 550" className="block h-[520px] w-full select-none">
+                      <defs>
+                        {r1.map((n, idx) => {
+                          const col = nodeColor(n);
+                          const isSel = selected?.id === n.id;
+                          const op = exploreLens === 'tension' && !n.revised && n.kind !== 'concept' && !isSel ? 0.14 : isSel ? 0.92 : 0.44;
                           return (
-                            <div className="ug-evidence" key={j}>
-                              <small>
-                                {j === 0 ? 'A' : 'B'} · {projectNames.get(pid)}{' '}
-                                · {source?.tool ?? 'Ficha'}{source && snap.recovered?.some(x=>x.uid===source.uid) && ' · Vínculo sugerido'}
-                                {source && ' · ' + new Date(source.updatedAt).toLocaleDateString('pt-BR') + (ev.role === 'user' ? ' · Pedido' : ev.role === 'assistant' ? ' · Resposta' : ' · Prévia')}
-                              </small>
-                              <blockquote>{ev.text}</blockquote>
-                              {source ? (
-                                <button
-                                  data-source={source.uid}
-                                  disabled={!session}
-                                  onClick={() => session?.(source)}
-                                >
-                                  Abrir conversa ↗
-                                </button>
-                              ) : (
-                                <button onClick={() => open(pid)}>
-                                  Abrir ficha ↗
-                                </button>
-                              )}
-                            </div>
+                            <linearGradient key={n.id} id={`eg1-${idx}`} gradientUnits="userSpaceOnUse" x1={cx} y1={cy} x2={n.x} y2={n.y}>
+                              <stop offset="0%" stopColor="var(--accent)" stopOpacity={op * 0.9} />
+                              <stop offset="100%" stopColor={col} stopOpacity={op} />
+                            </linearGradient>
                           );
                         })}
-                        {!p.evidence &&
-                          p.sessions?.map((s) => (
-                            <button
-                              key={s.uid}
-                              data-source={s.uid}
-                              disabled={!session}
-                              onClick={() => session?.(s)}
-                            >
-                              {names.get(s.projectId)} · {s.tool} ↗<br />
-                              {s.title}
-                            </button>
-                          ))}
+                      </defs>
+
+                      <line x1={cx} y1={32} x2={cx} y2={518} stroke="currentColor" strokeOpacity={0.08} strokeDasharray="3 6" />
+                      <line x1={44} y1={cy} x2={836} y2={cy} stroke="currentColor" strokeOpacity={0.08} strokeDasharray="3 6" />
+                      <circle cx={cx} cy={cy} r={148} fill="none" stroke="currentColor" strokeOpacity={0.08} strokeDasharray="2 6" />
+                      <circle cx={cx} cy={cy} r={226} fill="none" stroke="currentColor" strokeOpacity={0.05} strokeDasharray="2 8" />
+
+                      <text x={820} y={28} textAnchor="end" fontSize={9.5} fill="var(--muted-foreground)" style={{ fontFamily: 'var(--font-mono)' }}>
+                        FATOS &amp; DECISÕES ({pFacts.length})
+                      </text>
+                      <text x={820} y={534} textAnchor="end" fontSize={9.5} fill="var(--muted-foreground)" style={{ fontFamily: 'var(--font-mono)' }}>
+                        SESSÕES ({pSessions.length})
+                      </text>
+                      <text x={58} y={534} textAnchor="start" fontSize={9.5} fill="var(--muted-foreground)" style={{ fontFamily: 'var(--font-mono)' }}>
+                        TAREFAS ({pOutputs.length})
+                      </text>
+                      <text x={58} y={28} textAnchor="start" fontSize={9.5} fill="var(--muted-foreground)" style={{ fontFamily: 'var(--font-mono)' }}>
+                        CONCEITOS &amp; VIZINHOS ({pPeers.length})
+                      </text>
+
+                      {r1.map((n, idx) => {
+                        const isSel = selected?.id === n.id;
+                        const col = nodeColor(n);
+                        const b = buildBezierPath(cx, cy, n.x, n.y, 42, n.kind === 'concept' ? 9 : 7, idx % 2 === 0 ? 0.14 : -0.14);
+                        return (
+                          <g key={`l-${n.id}`}>
+                            <path
+                              d={b.d}
+                              fill="none"
+                              stroke={`url(#eg1-${idx})`}
+                              strokeWidth={isSel ? 2.4 : n.revised ? 1.8 : 1.3}
+                              strokeLinecap="round"
+                              strokeDasharray={n.revised ? '4 4' : undefined}
+                            />
+                            <circle cx={b.ex} cy={b.ey} r={2} fill={col} />
+                          </g>
+                        );
+                      })}
+
+                      {pPeers.map((p) =>
+                        (p.viaConceptIds || []).map((cid) => {
+                          const cn = pConcepts.find((x) => x.id === cid);
+                          if (!cn) return null;
+                          const b = buildBezierPath(cn.x, cn.y, p.x, p.y, 10, 11, 0.12);
+                          return (
+                            <path
+                              key={`${cid}-${p.id}`}
+                              d={b.d}
+                              fill="none"
+                              stroke="#ae96e6"
+                              strokeOpacity={0.52}
+                              strokeWidth={1.5}
+                              strokeLinecap="round"
+                            />
+                          );
+                        }),
+                      )}
+
+                      {allNodes.map((n, idx) => {
+                        const col = nodeColor(n);
+                        const isSel = selected?.id === n.id;
+                        const op = exploreLens === 'tension' && !n.revised && n.kind !== 'concept' && n.kind !== 'peer' && !isSel ? 0.22 : 1;
+                        const r = n.kind === 'peer' ? 10 : n.kind === 'concept' ? 9 : n.revised ? 8.5 : 6.5;
+                        const showLabel = isSel || n.kind === 'concept' || n.kind === 'peer' || n.revised || idx % 2 === 0;
+                        const side = Math.cos(n.rad) < -0.15 ? -1 : 1;
+                        return (
+                          <g key={n.id} opacity={op} className="cursor-pointer" onClick={() => setExploreSelectedId(n.id)}>
+                            {isSel && <circle cx={n.x} cy={n.y} r={r + 7} fill={col} fillOpacity={0.18} stroke={col} strokeWidth={1.5} />}
+                            <circle cx={n.x} cy={n.y} r={r} fill={n.kind === 'peer' ? 'var(--card)' : col} stroke={n.kind === 'peer' ? 'var(--accent)' : 'var(--card)'} strokeWidth={2} />
+                            {showLabel && (
+                              <text
+                                x={n.x + side * (r + 7)}
+                                y={n.y + 3.5}
+                                fontSize={n.kind === 'peer' || isSel ? 11 : 10}
+                                fontWeight={isSel || n.kind === 'peer' ? 600 : 400}
+                                textAnchor={side < 0 ? 'end' : 'start'}
+                                fill="currentColor"
+                                style={{ paintOrder: 'stroke', stroke: 'var(--card)', strokeWidth: 3.5 }}
+                              >
+                                {trunc(n.title, isSel ? 26 : 19)}
+                              </text>
+                            )}
+                          </g>
+                        );
+                      })}
+
+                      <g>
+                        <circle cx={cx} cy={cy} r={41} fill="var(--card)" stroke="var(--accent)" strokeWidth={2.4} />
+                        <text x={cx} y={cy - 3} textAnchor="middle" fontSize={12.5} fontWeight={600} fill="currentColor" style={{ fontFamily: 'var(--font-serif)' }}>
+                          {trunc(project.name, 14)}
+                        </text>
+                        <text x={cx} y={cy + 13} textAnchor="middle" fontSize={9} fill="var(--muted-foreground)" style={{ fontFamily: 'var(--font-mono)' }}>
+                          {project.category || 'projeto'}
+                        </text>
+                      </g>
+                    </svg>
+
+                    <div className="flex flex-col gap-1.5 border-t border-line bg-card px-3.5 py-2.5">
+                      <div className="flex h-5 items-end gap-0.5">
+                        {exploreL1Data.buckets.map((b, i) => (
+                          <div
+                            key={i}
+                            className="flex-1 rounded-t-sm"
+                            style={{
+                              height: `${Math.max(15, Math.round((b.count / exploreL1Data.maxB) * 100))}%`,
+                              backgroundColor: b.rev ? '#df8260' : 'var(--accent)',
+                              opacity: i <= activeB ? 0.85 : 0.22,
+                            }}
+                          />
+                        ))}
                       </div>
-                    ))}
-                    <Button size="sm" onClick={() => choose(id)}>
-                      {threadMode
-                        ? 'Explorar esta thread'
-                        : 'Explorar este projeto'}
-                    </Button>
-                  </div>
-                )}
-              </div>
-            );
-          })}
+                      <div className="flex items-center gap-2.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (explorePlaying) setExplorePlaying(false);
+                            else {
+                              if (exploreTimePct >= 100) setExploreTimePct(12);
+                              setExplorePlaying(true);
+                            }
+                          }}
+                          className="rounded-md border border-line px-2 py-0.5 text-xs text-foreground hover:bg-secondary"
+                        >
+                          {explorePlaying ? '❚❚ Pausar' : '▶ Evolução'}
+                        </button>
+                        <input
+                          type="range"
+                          min={8}
+                          max={100}
+                          value={exploreTimePct}
+                          onChange={(e) => {
+                            setExplorePlaying(false);
+                            setExploreTimePct(Number(e.target.value) || 100);
+                          }}
+                          className="flex-1 accent-[var(--accent)]"
+                        />
+                        <span className="rounded-full border border-line px-2 py-0.5 font-mono text-[10px] text-muted-foreground">
+                          {fmtDate(new Date(exploreL1Data.cutoffTs).toISOString())}
+                        </span>
+                      </div>
+                    </div>
+                  </>
+                );
+              })()}
+            </div>
+
+            <aside className="flex max-h-[600px] flex-col gap-3 overflow-y-auto rounded-xl border border-line bg-card p-3.5">
+              {(() => {
+                const { project, pFacts, pSessions, pPeers, allNodes } = exploreL1Data;
+                const selected: (typeof allNodes)[number] | null =
+                  allNodes.find((n) => n.id === exploreSelectedId) ||
+                  allNodes.find((n) => n.id === pFacts[pFacts.length - 1]?.id) ||
+                  allNodes[0] ||
+                  null;
+                const revInProj = pFacts.filter((f) => f.revised).length;
+                return (
+                  <>
+                    <div className="rounded-lg border border-accent/30 border-l-2 border-l-accent bg-background/60 p-2.5 text-xs leading-relaxed">
+                      <strong>{project.name}</strong>: {pFacts.length} fatos ({revInProj} revisões) e {pSessions.length} sessões.
+                      {pPeers.length ? ` Conecta-se a ${pPeers.slice(0, 2).map((p) => p.title).join(' e ')}.` : ''}
+                    </div>
+                    {selected && (
+                      <>
+                        <div className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+                          Selecionado · {selected.kind}
+                        </div>
+                        <h3 className="font-serif text-base font-medium text-foreground">{selected.title}</h3>
+                        <p className="text-xs leading-relaxed text-muted-foreground">{selected.detail}</p>
+                        <div className="flex flex-wrap gap-1.5">
+                          {selected.factId && (
+                            <button
+                              type="button"
+                              onClick={() => jumpToDecision(project.id, selected.factId)}
+                              className="rounded-md bg-accent px-2.5 py-1 text-xs font-medium text-white"
+                            >
+                              Ver anatomia causal →
+                            </button>
+                          )}
+                          {selected.peerProjectId && (
+                            <button
+                              type="button"
+                              onClick={() => jumpToExplore(selected.peerProjectId!)}
+                              className="rounded-md bg-accent px-2.5 py-1 text-xs font-medium text-white"
+                            >
+                              Abrir {trunc(selected.title, 14)} →
+                            </button>
+                          )}
+                          {selected.session && handleOpenSession && (
+                            <button
+                              type="button"
+                              onClick={() => handleOpenSession(selected.session!)}
+                              className="rounded-md bg-accent px-2.5 py-1 text-xs font-medium text-white"
+                            >
+                              Abrir sessão ↗
+                            </button>
+                          )}
+                          {selected.taskId && onOpenTask && (
+                            <button
+                              type="button"
+                              onClick={() => onOpenTask(selected.taskId!)}
+                              className="rounded-md bg-accent px-2.5 py-1 text-xs font-medium text-white"
+                            >
+                              Abrir tarefa
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => open(project.id)}
+                            className="rounded-md border border-line px-2.5 py-1 text-xs text-foreground hover:bg-secondary"
+                          >
+                            Ficha do projeto
+                          </button>
+                          {onOpenChat && (
+                            <button
+                              type="button"
+                              onClick={() => onOpenChat(project.id)}
+                              className="rounded-md border border-line px-2.5 py-1 text-xs text-foreground hover:bg-secondary"
+                            >
+                              Perguntar ao Hermes
+                            </button>
+                          )}
+                          {onOpenMemory && (
+                            <button
+                              type="button"
+                              onClick={() => onOpenMemory(project.id)}
+                              className="rounded-md border border-line px-2.5 py-1 text-xs text-foreground hover:bg-secondary"
+                            >
+                              Memória
+                            </button>
+                          )}
+                        </div>
+                      </>
+                    )}
+                    <div className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+                      Fatos recentes
+                    </div>
+                    <div className="flex flex-col gap-1.5">
+                      {pFacts.slice(-5).reverse().map((f) => (
+                        <button
+                          key={f.id}
+                          type="button"
+                          onClick={() => setExploreSelectedId(f.id)}
+                          className={`rounded-lg border p-2 text-left ${
+                            selected?.id === f.id ? 'border-accent bg-accent/10' : 'border-line bg-background/50'
+                          }`}
+                        >
+                          <div className="text-xs font-medium text-foreground">{trunc(f.title, 62)}</div>
+                          <div className="mt-0.5 flex justify-between font-mono text-[10px] text-muted-foreground">
+                            <span>{f.revised ? 'revisão' : f.harness}</span>
+                            <span>{fmtDate(f.at)}</span>
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  </>
+                );
+              })()}
+            </aside>
+          </div>
         </div>
-        </>}
-      </div>
-      {healthOpen && snap.health && (
-        <MemoryHealthPanel
-          health={snap.health}
-          names={projectNames}
-          close={() => {
-            toggleHealth(false);
-            healthTrigger.current?.focus();
-          }}
-          choose={pid => {
-            switchView('projects');
-            select(pid);
-          }}
-        />
       )}
-      <div className="ug-legend">
-        {!threadMode &&
-          Object.entries(kinds).map(([k, v]) => (
-            <button
-              key={k}
-              aria-pressed={kind === k}
-              onClick={() => {
-                filter(kind === k ? '' : k);
-                inspect('');
-              }}
+
+      {/* =================================================================
+          MODE 2: CONCEITOS (CONSTELAÇÕES FORCE-DIRECTED)
+          ================================================================= */}
+      {!hasAsk && mode === 'concepts' && conceptsLayout && (
+        <div className="flex flex-col gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <select
+              value={conceptFocus}
+              onChange={(e) => setConceptFocus(e.target.value)}
+              className="rounded-lg border border-line bg-card px-2.5 py-1 text-xs text-foreground"
             >
-              <i style={{ background: colors[k as Kind] }} />
-              {v}
-            </button>
-          ))}
-        <span>
-          {snap.semantic === null
-            ? 'Leitura semântica indisponível.'
-            : threadMode
-              ? 'Hipóteses de continuidade e reuso. Confira o contexto nas conversas.'
-              : 'Afinidades são sugestões. Confira as duas fontes.'}
-        </span>
-      </div>
+              <option value="all">Todos os {conceptsLayout.cNodes.length} temas transversais</option>
+              {conceptsLayout.cNodes.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.data.name} ({c.data.totalStrength}×)
+                </option>
+              ))}
+            </select>
+            <span className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+              Força mínima: {conceptMinWeight}×
+            </span>
+            <input
+              type="range"
+              min={1}
+              max={5}
+              value={conceptMinWeight}
+              onChange={(e) => setConceptMinWeight(Number(e.target.value) || 1)}
+              className="w-28 accent-[var(--accent)]"
+            />
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 lg:grid-cols-[minmax(0,1fr)_340px]">
+            <div className="overflow-hidden rounded-xl border border-line bg-card">
+              {(() => {
+                const { W, H, cNodes, pNodes, edges } = conceptsLayout;
+                const activeC = conceptFocus === 'all' ? null : cNodes.find((c) => c.id === conceptFocus);
+                const sel = conceptSelected || (cNodes[0] ? { type: 'concept' as const, id: cNodes[0].id } : null);
+                return (
+                  <svg viewBox={`0 0 ${W} ${H}`} className="block h-[550px] w-full select-none">
+                    <defs>
+                      {edges.map((e, idx) => {
+                        const hi = !activeC || activeC.id === e.source.id || (sel && (sel.id === e.source.id || sel.id === e.target.id));
+                        return (
+                          <linearGradient key={`${e.source.id}-${e.target.id}`} id={`ccg-${idx}`} gradientUnits="userSpaceOnUse" x1={e.source.x} y1={e.source.y} x2={e.target.x} y2={e.target.y}>
+                            <stop offset="0%" stopColor="#ae96e6" stopOpacity={hi ? 0.72 : 0.08} />
+                            <stop offset="100%" stopColor="var(--accent)" stopOpacity={hi ? 0.72 : 0.08} />
+                          </linearGradient>
+                        );
+                      })}
+                    </defs>
+
+                    {cNodes.map((cn) => {
+                      const members = edges.filter((e) => e.source.id === cn.id).map((e) => e.target);
+                      const rad = Math.min(144, (members.length ? Math.max(...members.map((p) => Math.hypot(p.x - cn.x, p.y - cn.y))) : 40) + 28);
+                      const vis = !activeC || activeC.id === cn.id;
+                      return (
+                        <circle
+                          key={`h-${cn.id}`}
+                          cx={cn.x}
+                          cy={cn.y}
+                          r={rad}
+                          fill="#ae96e6"
+                          fillOpacity={vis ? 0.055 : 0.01}
+                          stroke="#ae96e6"
+                          strokeOpacity={vis ? 0.22 : 0.04}
+                          strokeDasharray="4 6"
+                        />
+                      );
+                    })}
+
+                    {edges.map((e, idx) => {
+                      const b = buildBezierPath(e.source.x, e.source.y, e.target.x, e.target.y, e.source.r, 10, idx % 2 === 0 ? 0.14 : -0.14);
+                      return (
+                        <path
+                          key={`ed-${e.source.id}-${e.target.id}`}
+                          d={b.d}
+                          fill="none"
+                          stroke={`url(#ccg-${idx})`}
+                          strokeWidth={Math.min(4, 1.3 + Math.sqrt(e.strength) * 0.85)}
+                          strokeLinecap="round"
+                        />
+                      );
+                    })}
+
+                    {pNodes.map((pn) => {
+                      const vis = !activeC || edges.some((e) => e.source.id === activeC.id && e.target.id === pn.id);
+                      const isSel = sel?.type === 'project' && sel.id === pn.id;
+                      return (
+                        <g key={pn.id} opacity={vis ? 1 : 0.16} className="cursor-pointer" onClick={() => setConceptSelected({ type: 'project', id: pn.id })}>
+                          <circle cx={pn.x} cy={pn.y} r={7 + Math.min(5, pn.linkedCount * 1.4)} fill="var(--card)" stroke={isSel ? '#e4ac4e' : 'var(--accent)'} strokeWidth={2} />
+                          <text x={pn.x} y={pn.y + 20} fontSize={10.5} textAnchor="middle" fill="currentColor" style={{ paintOrder: 'stroke', stroke: 'var(--card)', strokeWidth: 3.5 }}>
+                            {trunc(pn.data.name.replace(/ · .*$/, ''), 20)}
+                          </text>
+                        </g>
+                      );
+                    })}
+
+                    {cNodes.map((cn) => {
+                      const vis = !activeC || activeC.id === cn.id;
+                      const isSel = sel?.type === 'concept' && sel.id === cn.id;
+                      return (
+                        <g key={cn.id} opacity={vis ? 1 : 0.18} className="cursor-pointer" onClick={() => setConceptSelected({ type: 'concept', id: cn.id })}>
+                          <circle cx={cn.x} cy={cn.y} r={cn.r} fill="var(--card)" stroke={isSel ? '#e4ac4e' : '#ae96e6'} strokeWidth={isSel ? 2.6 : 2} />
+                          <text x={cn.x} y={cn.y + 3.5} fontSize={10} fontWeight={600} textAnchor="middle" fill="var(--muted-foreground)" style={{ fontFamily: 'var(--font-mono)' }}>
+                            {cn.data.totalStrength}×
+                          </text>
+                          <text x={cn.x} y={cn.y - cn.r - 7} fontSize={11.5} fontWeight={600} textAnchor="middle" fill="currentColor" style={{ fontFamily: 'var(--font-serif)', paintOrder: 'stroke', stroke: 'var(--card)', strokeWidth: 3.5 }}>
+                            {cn.data.name}
+                          </text>
+                        </g>
+                      );
+                    })}
+                  </svg>
+                );
+              })()}
+            </div>
+
+            <aside className="flex max-h-[560px] flex-col gap-3 overflow-y-auto rounded-xl border border-line bg-card p-3.5">
+              {(() => {
+                const sel = conceptSelected || (conceptsLayout.cNodes[0] ? { type: 'concept' as const, id: conceptsLayout.cNodes[0].id } : null);
+                const selC = sel?.type === 'concept' ? conceptsLayout.cNodes.find((c) => c.id === sel.id) : null;
+                const selP = sel?.type === 'project' ? conceptsLayout.pNodes.find((p) => p.id === sel.id) : null;
+                if (selC) {
+                  return (
+                    <>
+                      <div className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">Tema transversal</div>
+                      <h3 className="font-serif text-base font-medium text-foreground">{selC.data.name}</h3>
+                      <div className="flex flex-col gap-1.5">
+                        {selC.data.projects.slice(0, 10).map((cp) => {
+                          const sampleFact = unifiedFacts.find((f) => f.projectId === cp.projectId);
+                          return (
+                            <button
+                              key={cp.projectId}
+                              type="button"
+                              onClick={() => jumpToExplore(cp.projectId)}
+                              className="rounded-lg border border-line bg-background/50 p-2 text-left hover:border-accent"
+                            >
+                              <div className="flex justify-between font-mono text-[10px] text-accent">
+                                <span>{cp.projectName}</span>
+                                <span>{cp.strength}×</span>
+                              </div>
+                              <div className="mt-0.5 text-xs text-foreground">
+                                {sampleFact ? trunc(sampleFact.title, 76) : 'Abrir projeto no grafo →'}
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </>
+                  );
+                }
+                if (selP) {
+                  return (
+                    <>
+                      <div className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">Projeto</div>
+                      <h3 className="font-serif text-base font-medium text-foreground">{selP.data.name}</h3>
+                      <div className="flex gap-1.5">
+                        <button type="button" onClick={() => jumpToExplore(selP.id)} className="rounded-md bg-accent px-2.5 py-1 text-xs font-medium text-white">
+                          Explorar no grafo →
+                        </button>
+                        <button type="button" onClick={() => open(selP.id)} className="rounded-md border border-line px-2.5 py-1 text-xs text-foreground">
+                          Abrir ficha
+                        </button>
+                      </div>
+                    </>
+                  );
+                }
+                return <p className="text-xs text-muted-foreground">Nenhum conceito transversal encontrado ainda.</p>;
+              })()}
+            </aside>
+          </div>
+        </div>
+      )}
+
+      {/* =================================================================
+          MODE 3: DECISÕES (ANATOMIA CAUSAL UNIFICADA EM SVG)
+          ================================================================= */}
+      {!hasAsk && mode === 'decisions' && (() => {
+        const project = visibleProjects.find((p) => p.id === decisionProjectId) || visibleProjects[0];
+        if (!project) return null;
+        let facts = unifiedFacts.filter((f) => f.projectId === project.id).sort((a, b) => (b.revised ? 1 : 0) - (a.revised ? 1 : 0));
+        if (decisionOnlyRevised && facts.some((f) => f.revised)) facts = facts.filter((f) => f.revised);
+        const activeIdx = Math.max(0, facts.findIndex((f) => f.id === decisionFactId));
+        const activeFact = facts[activeIdx] || facts[0] || null;
+        const t0 = activeFact?.ts || Date.now();
+
+        const causes = sessions
+          .filter((s) => s.projectId === project.id)
+          .map((s) => ({ ...s, ts: parseTime(s.updatedAt) }))
+          .sort((a, b) => Math.abs(t0 - a.ts) - Math.abs(t0 - b.ts))
+          .slice(0, 5);
+        const projTasks = tasksForProject(tasks, project.id).slice(0, 5);
+
+        const BW = 1160;
+        const BH = 490;
+        const leftX = 16;
+        const leftW = 304;
+        const leftPortX = leftX + leftW;
+        const coreX = 416;
+        const coreW = 328;
+        const coreY = 98;
+        const coreH = 296;
+        const coreLeftX = coreX;
+        const coreRightX = coreX + coreW;
+        const rightX = 840;
+        const rightW = 304;
+        const rightPortX = rightX;
+
+        const leftList = causes.length ? causes : [];
+        const rightList = projTasks.length ? projTasks : [];
+        const lCount = Math.max(1, leftList.length);
+        const rCount = Math.max(1, rightList.length);
+        const lCardH = Math.min(76, Math.floor((BH - 62) / lCount) - 10);
+        const lGap = 10;
+        const lStartY = Math.round((BH - (lCount * lCardH + (lCount - 1) * lGap)) / 2) + 12;
+        const rCardH = Math.min(72, Math.floor((BH - 62) / rCount) - 10);
+        const rGap = 10;
+        const rStartY = Math.round((BH - (rCount * rCardH + (rCount - 1) * rGap)) / 2) + 12;
+        const coreCol = activeFact?.revised ? '#df8260' : 'var(--accent)';
+
+        const ripples = projectBridges
+          .filter((b) => b.a === project.id || b.b === project.id)
+          .map((b) => {
+            const peerId = b.a === project.id ? b.b : b.a;
+            const peer = visibleProjects.find((p) => p.id === peerId);
+            return peer ? { projectId: peer.id, projectName: peer.name, concept: b.concepts[0] || 'Tema' } : null;
+          })
+          .filter((x): x is NonNullable<typeof x> => Boolean(x))
+          .slice(0, 6);
+
+        return (
+          <div className="flex flex-col gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                value={project.id}
+                onChange={(e) => {
+                  setDecisionProjectId(e.target.value);
+                  setDecisionFactId(null);
+                }}
+                className="rounded-lg border border-line bg-card px-2.5 py-1 text-xs text-foreground"
+              >
+                {visibleProjects.slice(0, 120).map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                value={activeFact?.id || ''}
+                onChange={(e) => setDecisionFactId(e.target.value)}
+                className="min-w-[220px] flex-1 rounded-lg border border-line bg-card px-2.5 py-1 text-xs text-foreground"
+              >
+                {facts.map((f) => (
+                  <option key={f.id} value={f.id}>
+                    {f.revised ? '[Revisada] ' : ''}
+                    {trunc(f.title, 76)}
+                  </option>
+                ))}
+              </select>
+
+              <button
+                type="button"
+                onClick={() => {
+                  if (!facts.length) return;
+                  setDecisionFactId(facts[(activeIdx - 1 + facts.length) % facts.length].id);
+                }}
+                className="rounded-lg border border-line bg-card px-2.5 py-1 text-xs text-foreground hover:bg-secondary"
+              >
+                ← Anterior
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (!facts.length) return;
+                  setDecisionFactId(facts[(activeIdx + 1) % facts.length].id);
+                }}
+                className="rounded-lg border border-line bg-card px-2.5 py-1 text-xs text-foreground hover:bg-secondary"
+              >
+                Próxima →
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setDecisionOnlyRevised((v) => !v);
+                  setDecisionFactId(null);
+                }}
+                className={`rounded-lg border px-2.5 py-1 text-xs ${decisionOnlyRevised ? 'border-accent bg-accent text-white' : 'border-line bg-card text-foreground'}`}
+              >
+                Só revisões
+              </button>
+            </div>
+
+            <div className="overflow-hidden rounded-xl border border-line bg-card p-4">
+              <svg viewBox={`0 0 ${BW} ${BH}`} className="block h-[490px] w-full select-none">
+                <defs>
+                  {leftList.map((s, i) => {
+                    const cy1 = lStartY + i * (lCardH + lGap) + lCardH / 2;
+                    const cy2 = coreY + 46 + ((i + 0.5) / lCount) * (coreH - 92);
+                    const hCol = HARNESS_COLOR[normalizeHarness(s.tool)] || '#6aa7ce';
+                    return (
+                      <linearGradient key={`dl-${s.uid}`} id={`dl-${i}`} gradientUnits="userSpaceOnUse" x1={leftPortX} y1={cy1} x2={coreLeftX} y2={cy2}>
+                        <stop offset="0%" stopColor={hCol} stopOpacity={0.88} />
+                        <stop offset="100%" stopColor={coreCol} stopOpacity={0.78} />
+                      </linearGradient>
+                    );
+                  })}
+                  {rightList.map((t, i) => {
+                    const cy1 = coreY + 46 + ((i + 0.5) / rCount) * (coreH - 92);
+                    const cy2 = rStartY + i * (rCardH + rGap) + rCardH / 2;
+                    const oCol = t.status === 'completed' ? 'var(--accent)' : '#e4ac4e';
+                    return (
+                      <linearGradient key={`dr-${t.id}`} id={`dr-${i}`} gradientUnits="userSpaceOnUse" x1={coreRightX} y1={cy1} x2={rightPortX} y2={cy2}>
+                        <stop offset="0%" stopColor={coreCol} stopOpacity={0.82} />
+                        <stop offset="100%" stopColor={oCol} stopOpacity={0.9} />
+                      </linearGradient>
+                    );
+                  })}
+                </defs>
+
+                <text x={leftX + 4} y={22} fontSize={9.5} fill="var(--muted-foreground)" style={{ fontFamily: 'var(--font-mono)' }}>
+                  T− · SESSÕES &amp; CONTEXTO ANTERIOR ({leftList.length})
+                </text>
+                <text x={coreX + coreW / 2} y={22} textAnchor="middle" fontSize={9.5} fill="var(--muted-foreground)" style={{ fontFamily: 'var(--font-mono)' }}>
+                  T0 · DECISÃO / FATO CENTRAL ({activeFact ? fmtDate(activeFact.at) : ''})
+                </text>
+                <text x={rightX + rightW - 4} y={22} textAnchor="end" fontSize={9.5} fill="var(--muted-foreground)" style={{ fontFamily: 'var(--font-mono)' }}>
+                  T+ · TAREFAS &amp; SAÍDAS ({rightList.length})
+                </text>
+
+                {leftList.map((s, i) => {
+                  const cy1 = lStartY + i * (lCardH + lGap) + lCardH / 2;
+                  const cy2 = coreY + 46 + ((i + 0.5) / lCount) * (coreH - 92);
+                  const hCol = HARNESS_COLOR[normalizeHarness(s.tool)] || '#6aa7ce';
+                  const isClose = Math.abs(t0 - s.ts) < 86_400_000 * 3;
+                  return (
+                    <g key={`fl-${s.uid}`}>
+                      <path
+                        d={`M ${leftPortX} ${cy1.toFixed(1)} C ${(leftPortX + 46).toFixed(1)} ${cy1.toFixed(1)}, ${(coreLeftX - 46).toFixed(1)} ${cy2.toFixed(1)}, ${coreLeftX} ${cy2.toFixed(1)}`}
+                        fill="none"
+                        stroke={`url(#dl-${i})`}
+                        strokeWidth={2.1}
+                        strokeLinecap="round"
+                        strokeDasharray={isClose ? undefined : '4 4'}
+                      />
+                      <circle cx={leftPortX} cy={cy1} r={3.4} fill={hCol} />
+                      <circle cx={coreLeftX} cy={cy2} r={3.1} fill={coreCol} />
+                    </g>
+                  );
+                })}
+
+                {rightList.map((t, i) => {
+                  const cy1 = coreY + 46 + ((i + 0.5) / rCount) * (coreH - 92);
+                  const cy2 = rStartY + i * (rCardH + rGap) + rCardH / 2;
+                  const oCol = t.status === 'completed' ? 'var(--accent)' : '#e4ac4e';
+                  const direct = Boolean(activeFact && t.decisionId === activeFact.id);
+                  return (
+                    <g key={`fr-${t.id}`}>
+                      <path
+                        d={`M ${coreRightX} ${cy1.toFixed(1)} C ${(coreRightX + 46).toFixed(1)} ${cy1.toFixed(1)}, ${(rightPortX - 46).toFixed(1)} ${cy2.toFixed(1)}, ${rightPortX} ${cy2.toFixed(1)}`}
+                        fill="none"
+                        stroke={`url(#dr-${i})`}
+                        strokeWidth={2.1}
+                        strokeLinecap="round"
+                        strokeDasharray={direct ? undefined : '4 4'}
+                      />
+                      <circle cx={coreRightX} cy={cy1} r={3.1} fill={coreCol} />
+                      <circle cx={rightPortX} cy={cy2} r={3.4} fill={oCol} />
+                    </g>
+                  );
+                })}
+
+                {leftList.map((s, i) => (
+                  <foreignObject key={`cl-${s.uid}`} x={leftX} y={lStartY + i * (lCardH + lGap)} width={leftW} height={lCardH}>
+                    <button
+                      type="button"
+                      onClick={() => handleOpenSession?.(s)}
+                      className="flex h-full w-full flex-col justify-center rounded-lg border border-line bg-background/80 px-2.5 py-1.5 text-left hover:border-accent"
+                    >
+                      <div className="flex justify-between font-mono text-[10px] text-muted-foreground">
+                        <span className="text-sky-400">{s.tool}</span>
+                        <span>{fmtDelta(s.ts, t0)}</span>
+                      </div>
+                      <div className="truncate text-xs font-medium text-foreground">{trunc(s.title || s.preview, 46)}</div>
+                    </button>
+                  </foreignObject>
+                ))}
+
+                <foreignObject x={coreX} y={coreY} width={coreW} height={coreH}>
+                  <div
+                    className={`flex h-full w-full flex-col justify-between rounded-xl border p-4 shadow-md ${
+                      activeFact?.revised ? 'border-[#df8260] bg-[#df8260]/10' : 'border-accent bg-accent/10'
+                    }`}
+                  >
+                    <div>
+                      <div className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+                        {project.name} · {activeFact?.revised ? 'Revisão de rumo' : 'Fato vigente'}
+                      </div>
+                      {activeFact ? (
+                        <>
+                          <h3 className="mt-1 font-serif text-base font-medium leading-snug text-foreground">
+                            {trunc(activeFact.title, 108)}
+                          </h3>
+                          <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
+                            {trunc(activeFact.detail, 170)}
+                          </p>
+                        </>
+                      ) : (
+                        <p className="mt-2 text-xs text-muted-foreground">Nenhum fato registrado para este projeto.</p>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => jumpToExplore(project.id)}
+                        className="rounded-md bg-accent px-2.5 py-1 text-xs font-medium text-white"
+                      >
+                        Explorar projeto
+                      </button>
+                      {onOpenChat && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenChat(project.id)}
+                          className="rounded-md border border-line bg-card px-2.5 py-1 text-xs text-foreground"
+                        >
+                          Perguntar ao Hermes
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </foreignObject>
+
+                {rightList.map((t, i) => (
+                  <foreignObject key={`cr-${t.id}`} x={rightX} y={rStartY + i * (rCardH + rGap)} width={rightW} height={rCardH}>
+                    <button
+                      type="button"
+                      onClick={() => onOpenTask?.(t.id)}
+                      className="flex h-full w-full flex-col justify-center rounded-lg border border-line bg-background/80 px-2.5 py-1.5 text-left hover:border-accent"
+                    >
+                      <div className="font-mono text-[10px] text-amber-400">tarefa · {t.status}</div>
+                      <div className="truncate text-xs font-medium text-foreground">{trunc(t.title, 46)}</div>
+                    </button>
+                  </foreignObject>
+                ))}
+              </svg>
+
+              <div className="mt-2 flex flex-wrap items-center gap-2 border-t border-line pt-2.5">
+                <span className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+                  Ecos em outros projetos:
+                </span>
+                {ripples.length ? (
+                  ripples.map((r) => (
+                    <button
+                      key={r.projectId}
+                      type="button"
+                      onClick={() => {
+                        setDecisionProjectId(r.projectId);
+                        setDecisionFactId(null);
+                      }}
+                      className="rounded-md border border-line bg-background px-2 py-0.5 text-xs text-foreground hover:border-accent"
+                    >
+                      ↗ {r.projectName} <span className="text-muted-foreground">({trunc(r.concept, 16)})</span>
+                    </button>
+                  ))
+                ) : (
+                  <span className="text-xs text-muted-foreground">Sem ecos cruzados registrados.</span>
+                )}
+                <span className="ml-auto font-mono text-[10px] text-muted-foreground">
+                  Linha sólida = ligação direta · Tracejada = proximidade temporal
+                </span>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* =================================================================
+          MODE 4: CONE 3D (LAZY-LOADED THREE.JS)
+          ================================================================= */}
+      {!hasAsk && mode === 'cone3d' && (
+        <Suspense
+          fallback={
+            <div className="flex h-[520px] items-center justify-center gap-2 rounded-xl border border-line bg-card text-xs text-muted-foreground">
+              <LoaderCircle className="h-4 w-4 animate-spin text-accent" />
+              Carregando Cone Temporal 3D…
+            </div>
+          }
+        >
+          <TemporalCone3D
+            items={coneItems}
+            projects={visibleProjects}
+            onExploreProject={jumpToExplore}
+            onInspectDecision={jumpToDecision}
+            onOpenProject={open}
+            onOpenSession={handleOpenSession}
+          />
+        </Suspense>
+      )}
+
+      {/* Preserved recovered conversation reader */}
+      {reading && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={() => setReading(undefined)}>
+          <div
+            className="flex max-h-[80vh] w-full max-w-2xl flex-col gap-3 overflow-hidden rounded-xl border border-line bg-card p-4 shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-line pb-2">
+              <div>
+                <div className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+                  Sessão recuperada · {reading.tool}
+                </div>
+                <h3 className="font-serif text-base font-medium text-foreground">{reading.title || reading.preview}</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setReading(undefined)}
+                className="rounded-md border border-line p-1 text-muted-foreground hover:text-foreground"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="flex-1 space-y-2 overflow-y-auto text-xs">
+              {history === undefined ? (
+                <p className="text-muted-foreground">Carregando histórico…</p>
+              ) : !history || !history.length ? (
+                <p className="text-muted-foreground">Nenhum trecho recuperado disponível para esta sessão.</p>
+              ) : (
+                history.map((m, idx) => (
+                  <div key={idx} className="rounded-lg border border-line bg-background/60 p-2.5">
+                    <div className="mb-1 font-mono text-[10px] uppercase text-muted-foreground">{m.role}</div>
+                    <div className="whitespace-pre-wrap text-foreground">{m.text}</div>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

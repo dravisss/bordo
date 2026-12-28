@@ -1,3 +1,4 @@
+import { isWorkConversation } from '@bordo/domain';
 import React, { useEffect, useState } from 'react';
 import { ArrowUpRight } from 'lucide-react';
 import { Badge, Button, EntityRow } from '@bordo/ui';
@@ -14,9 +15,9 @@ export function MenuBarPopover() {
   }, [hydrateFromNative]);
   const pending = dataset.attention.filter((a) => !a.resolved);
   const active = dataset.environment.processes.filter((p) => p.state === 'active');
-  const projects = dataset.projects.filter((p) => p.pinned || p.status === 'active');
+  const projects = dataset.projects.filter((p) => p.pinned || (p.status === 'active' && !p.portfolioHidden));
   const sessions = dataset.sessions
-    .filter((s) => !s.archived)
+    .filter(isWorkConversation)
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   const open = (view?: string, projectId?: string, sessionUid?: string) =>
     void invokeNative('openCentral', { view, projectId, sessionUid });

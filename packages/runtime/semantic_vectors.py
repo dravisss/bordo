@@ -15,7 +15,13 @@ def vector_links(refs, changed, limit=48):
         for k, v in refs.items()
         if v.get("analysis")
     }
-    keys = {k: digest(b["quote"]) for k, b in quotes.items() if len(b["quote"]) > 45}
+    # Preserve the representative vector and index each new passage for search.
+    for k in changed:
+        if k in refs:
+            for b in refs[k].get("analysis",[]):
+                if b.get("mid"):
+                    quotes[(k,b["mid"],b["part"])]=b
+    keys = {k: digest(b["quote"]) for k, b in quotes.items() if len(b["quote"]) > 45 or b.get("mid")}
     byhash = {v: k for k, v in keys.items()}
     with closing(sqlite3.connect(STATE / "semantic-e5.sqlite")) as db:
         db.execute("pragma secure_delete=on")
@@ -25,7 +31,7 @@ def vector_links(refs, changed, limit=48):
             for k, v in db.execute("select id,v from embeddings")
         }
         pending = sorted(
-            byhash.keys() - stored.keys(), key=lambda h: (byhash[h] not in changed, h)
+            byhash.keys() - stored.keys(), key=lambda h: (not isinstance(byhash[h], tuple) and byhash[h] not in changed, h)
         )
         with db:
             for k in stored.keys() - byhash.keys():
@@ -48,7 +54,7 @@ def vector_links(refs, changed, limit=48):
                 added += 1
                 if time.monotonic() - start > 15:
                     break
-    ids = [k for k in keys if keys[k] in stored]
+    ids = [k for k in keys if k in refs and keys[k] in stored]
     if not ids:
         return [], len(pending) - added
     matrix = np.stack([stored[keys[k]] for k in ids])

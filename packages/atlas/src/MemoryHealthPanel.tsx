@@ -29,6 +29,16 @@ export function MemoryHealthPanel({ health, names, close, choose }: {
       <h2 className="ug-name">Saúde da memória</h2>
       <div className="ug-rows">
         <p>{Number.isFinite(at) ? 'Última leitura em ' + date.format(at) : 'Aguardando a primeira leitura'}</p>
+        {health.curation && <section>
+          <strong>Curadoria de sessões</strong>
+          <dl>
+            <dt>Conversas de trabalho</dt><dd>{health.curation.work ?? 0}</dd>
+            <dt>Execuções delegadas</dt><dd>{health.curation.execution ?? 0}</dd>
+            <dt>Testes e rotinas</dt><dd>{(health.curation.test ?? 0)+(health.curation.automation ?? 0)}</dd>
+            <dt>A conferir</dt><dd>{(health.curation.review ?? 0)+(health.curation.casual ?? 0)}</dd>
+          </dl>
+          <p>Só conversas de trabalho alimentam as sugestões. Em Sessões, escolha Histórico completo para revisar a classificação.</p>
+        </section>}
         <section>
           <strong>{covered} de {health.active} projetos ativos com fonte</strong>
           <div className="ug-meter" aria-hidden="true">

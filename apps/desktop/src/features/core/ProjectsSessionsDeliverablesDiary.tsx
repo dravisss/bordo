@@ -1,3 +1,4 @@
+import { isWorkConversation } from '@bordo/domain';
 import type { Project } from '@bordo/domain';
 import { field, fold, stamp, Filter, useSaved } from './LibraryTools';
 import React, { useMemo, useState } from 'react';
@@ -22,7 +23,7 @@ export function ProjectsView() {
   const [cap, more] = useState(65);
   const stats = useMemo(() => {
     const map = new Map<string, { n: number; tools: Set<string> }>();
-    for (const s of dataset.sessions) {
+    for (const s of dataset.sessions.filter(isWorkConversation)) {
       const entry = map.get(s.projectId) ?? { n: 0, tools: new Set<string>() };
       entry.n++;
       entry.tools.add(s.tool);
@@ -42,17 +43,20 @@ export function ProjectsView() {
   const scores = new Map<string, number>();
   for (const a of dataset.attention)
     if (!a.resolved) scores.set(a.projectId, (scores.get(a.projectId) ?? 0) + 1);
-  const filtered = useMemo(() => {
+  const [kind,setKind]=useState("");
+  const [separate, setSeparate] = useSaved('projects:separateAliases',false);
+  const matches = useMemo(() => {
     return dataset.projects
       .filter(
         (p: ApiProject) =>
+          (kind==='*' || (kind ? p.projectKind===kind : q.trim() || !p.portfolioHidden)) &&
           (sourceFilter === 'all' ||
             p.source === sourceFilter ||
             (sourceFilter === 'hybrid' && !!p.apiId && p.source === 'mac')) &&
           (!tool || stats.get(p.id)?.tools.has(tool)) &&
           (!category || (p.category || 'Sem categoria') === category) &&
           (!status || (status === 'pinned' && p.pinned) || status === p.status) &&
-          (!q || fold([p.name, p.root, p.nextStep, p.context, ...p.tags].join(' ')).includes(fold(q))),
+          (!q || fold([p.name, ...(p.aliases ?? []), p.root, p.nextStep, p.context, ...p.tags].join(' ')).includes(fold(q))),
       )
       .sort((a, b) =>
         order === 'name'
@@ -66,8 +70,22 @@ export function ProjectsView() {
                 : Number(!!b.pinned) - Number(!!a.pinned) ||
                   b.lastActivityAt.localeCompare(a.lastActivityAt),
       );
-  }, [dataset, sourceFilter, q, order, status, tool, category, stats]);
+  }, [dataset, sourceFilter, q, order, status, tool, category, stats,kind]);
 
+  const seen = new Set<string>();
+  const filtered = separate ? matches : matches.filter(p=>{
+    const key=p.familyId ?? p.id;
+    if(seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  const related = (p: Project) => p.familyId && !separate && matches.find(q=>q.id!==p.id && q.familyId===p.familyId);
+  const sibling = (p: Project) => {
+    const other=related(p);
+    return other ? <button type="button" className="px-2 py-1.5 text-xs text-ink-quiet hover:text-moss text-left truncate max-w-full"
+      title="Mesmo nome normalizado na pasta do Mac e na API. Os registros continuam independentes."
+      onClick={()=>navigate('project',{projectId:other.id})}>Cadastro relacionado · {other.name} ↗</button> : null;
+  };
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-end justify-between gap-3">
@@ -77,6 +95,10 @@ export function ProjectsView() {
             Atividade dos últimos 14 dias nas pastas do Mac e na API do Bordo.
           </p>
         </div>
+        <Filter label="Tipo de projeto" value={kind} set={setKind} options={[
+          ['','Portfólio'],['*','Todo o acervo'],
+          ...[...new Set(dataset.projects.map(p=>p.projectKind).filter((k):k is string=>!!k))].sort().map((k):[string,string]=>[k,k+' · '+dataset.projects.filter(p=>p.projectKind===k).length])
+        ]}/>
         <input
           type="search"
           value={q}
@@ -147,6 +169,9 @@ export function ProjectsView() {
         count={filtered.length}
         action={
           <div className="flex gap-1">
+            {matches.some(p=>p.familyId) && <Button size="sm" variant="ghost" onClick={()=>setSeparate(!separate)}>
+              {separate ? 'Agrupar nomes equivalentes' : 'Separar cadastros'}
+            </Button>}
             <PillFilter active={layout === 'portfolio'} onClick={() => setLayout('portfolio')}>
               Portfólio
             </PillFilter>
@@ -165,10 +190,11 @@ export function ProjectsView() {
         {layout === 'portfolio' ? (
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
             {filtered.slice(0, cap).map((p) => (
+              <div className="min-w-0" key={p.id}>
               <ProjectPortfolioCard
                 key={p.id}
                 project={p}
-                sessions={dataset.sessions.filter((s) => s.projectId === p.id && !s.archived)}
+                sessions={dataset.sessions.filter((s) => s.projectId === p.id && isWorkConversation(s))}
                 tasks={dataset.tasks.filter((t) => t.projectId === p.id)}
                 rssMiB={dataset.environment.processes
                   .filter((pr) => pr.state === 'active' && pr.projectId === p.id)
@@ -179,6 +205,7 @@ export function ProjectsView() {
                 onOpen={() => navigate('project', { projectId: p.id })}
                 onTogglePin={() => toggleProjectPin(p.id)}
               />
+              {sibling(p)}</div>
             ))}
           </div>
         ) : (
@@ -226,6 +253,7 @@ export function ProjectsView() {
                   </div>
                 }
               />
+              {sibling(p)}
             </React.Fragment>
           ))
         )}
@@ -289,7 +317,7 @@ export function DiaryView() {
       </div>
 
       <CalendarHeatmap120d
-        sessions={dataset.sessions}
+        sessions={dataset.sessions.filter(isWorkConversation)}
         facts={dataset.memoryFacts}
         selectedDate={selectedDate}
         onSelectDate={setSelectedDate}

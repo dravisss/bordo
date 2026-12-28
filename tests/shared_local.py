@@ -30,6 +30,6 @@ if __name__ == "__main__":
             assert call("get_thread", session_id=sid)
             assert call("get_thread_summary", session_id=sid)
     for op in ("get_connections", "get_impact"):
-        links = call(op, projects=[project, "bordo-136dc4"])
+        links = call(op, projects=[project, "orgmap-3b2595"])
         assert links
-        assert all(r.get("targetProjectId") in (project, "bordo-136dc4") for r in links)
+        assert all(r.get("targetProjectId") in (project, "orgmap-3b2595") for r in links)

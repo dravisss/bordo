@@ -10,7 +10,7 @@ export function ConversationHistory({stories, sessions, open, focused}:{
   const normalize = (s:string)=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
   const sources = new Map(sessions.map(s=>[s.uid,s]));
   const records = stories.filter(r=>sources.has(r.uid) && (query.trim()==='' ||
-    normalize([sources.get(r.uid)?.title,...r.blocks.flatMap(b=>[b.goal,b.decision,b.concepts,b.issue])].join(' ')).includes(normalize(query.trim()))));
+    normalize([sources.get(r.uid)?.title,...r.blocks.flatMap(b=>[b.goal,b.decision,b.concepts,b.issue,b.quote])].join(' ')).includes(normalize(query.trim()))));
   return <details className="ug-history" open={focused || undefined}>
     <summary>{focused?'Percurso da conversa':'Conversas analisadas · '+stories.length}</summary>
     {!focused && stories.length>4 && <input type="search" placeholder="Buscar decisões e temas…" aria-label="Buscar nas análises" value={query} onChange={e=>setQuery(e.target.value)}/>}
@@ -20,7 +20,7 @@ export function ConversationHistory({stories, sessions, open, focused}:{
       return <details key={r.uid} open={focused || undefined} className="ug-story">
         <summary><small>{s.tool} · {date(r.at)} · {r.blocks.length===1?'1 bloco':r.blocks.length+' blocos'}</small>
           <span>{s.title || r.blocks[0]?.goal}</span></summary>
-        {r.blocks.map((b,i)=><article key={i}>
+        {[...r.blocks].sort((a,b)=>Number(b.method.startsWith("Hermes"))-Number(a.method.startsWith("Hermes"))).map((b,i)=><article key={i}>
           <small>{b.method} · {b.exactTime?date(b.at):'ordem na conversa'} · #{b.ordinal}</small>
           {b.goal && <h4>{b.goal}</h4>}
           {b.decision && <p>{b.decision}</p>}

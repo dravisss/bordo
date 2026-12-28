@@ -34,6 +34,19 @@ def valid(data):
         for k, s in hits.items()
         if live["accepted"].get(k) == [s["projectId"], s["stamp"]]
     ]
+    from continuous import revalidate
+    # A session revision moves with every new turn, ahead of the 15-minute index.
+    # Never relax project authorization or reuse unverified passages across revisions.
+    candidates={uid:r for uid,r in live["cache"].items() if r.get("cursor") and r["pid"] in active}
+    stale=set()
+    for pid in {r["pid"] for r in candidates.values()}:
+        for row in rows_for(data,pid):
+            uid=row["sessionId"]
+            entry=candidates.get(uid)
+            if entry and entry["rev"]!=row["revision"] and revalidate(entry,row):
+                stale.add("live:"+uid)
+    if stale:
+        live["edges"]=[e for e in live.get("edges",[]) if not stale.intersection((e["a"],e["b"]))]
     live["health"]["audit"] = [a for a in live["health"]["audit"] if a["pid"] in audit]
     return live, sources
 
@@ -141,6 +154,8 @@ def sync(data, limit=64, vector_limit=48):
     old = read(FILE)
     if old.get("policy") != base["policy"]:
         old = {}
+    from curation import visible
+    hidden={s["uid"]:s["projectId"] for s in data["sessions"]+list(hits.values()) if not visible(s)}
     direct = {r["sessionId"]: r for pid in active for r in rows_for(data, pid)}
     originals = {
         (r["pid"], r["uid"]): r for r in base["refs"].values() if r.get("read")
@@ -152,23 +167,29 @@ def sync(data, limit=64, vector_limit=48):
     rows.update(
         {
             k: (s["projectId"], s["tool"], s["id"], s["updatedAt"], s["stamp"])
-            for k, s in hits.items()
+            for k, s in hits.items() if k not in hidden
         }
     )
+    from continuous import extend,timestamp
+    from reflection import settings, merge
+    cfg=settings(STATE)
+    since=cfg.get('since')
     cache = {}
     pending = []
-    accepted = {}
+    accepted = {k:[s["projectId"],s["stamp"]] for k,s in hits.items()
+                if k in hidden and old.get("accepted",{}).get(k)==[s["projectId"],s["stamp"]]}
     done = 0
     errors = 0
     start = time.monotonic()
     for uid, (pid, tool, sid, at, rev) in rows.items():
         orig = originals.get((pid, uid), {})
-        if orig.get("rev") == rev:
+        tracking=bool(since and timestamp(at)>=since)
+        if orig.get("rev") == rev and not tracking:
             if uid in hits:
                 accepted[uid] = [pid, rev]
             continue
         prev = old.get("cache", {}).get(uid, {})
-        if prev.get("rev") == rev and prev.get("pid") == pid and not prev.get("error"):
+        if prev.get("rev") == rev and prev.get("pid") == pid and not prev.get("error") and not prev.get("more") and (not tracking or "cursor" in prev):
             cache[uid] = prev
         else:
             pending.append(uid)
@@ -179,19 +200,29 @@ def sync(data, limit=64, vector_limit=48):
         pid, tool, sid, at, rev = rows[uid]
         done += 1
         try:
-            msgs = messages(tool, sid, local_history=tool in ("Codex", "Claude"))
-            blocks = block(msgs, at)
+            checkpoint={}
+            if since and timestamp(at)>=since:
+                prev=old.get("cache",{}).get(uid,{})
+                if prev.get("pid")!=pid:
+                    prev=originals.get((pid,uid),{})
+                blocks,cursor,more=extend(uid,tool,sid,at,prev,since)
+                checkpoint=dict(cursor=cursor,more=more)
+                if not blocks:
+                    blocks=block(messages(tool,sid,local_history=tool in ("Codex","Claude")),at)
+            else:
+                blocks=block(messages(tool,sid,local_history=tool in ("Codex","Claude")),at)
             row = dict(
                 pid=pid,
                 uid=uid,
                 rev=rev,
                 at=at,
                 analysis=blocks,
+                **checkpoint,
                 read=bool(blocks),
                 native=tool.lower() + ":" + sid,
                 terms=sorted({t for b in blocks for t in b["tags"]}),
             )
-            if not msgs:
+            if not blocks:
                 row["empty"] = True
             cache[uid] = row
         except (
@@ -202,8 +233,16 @@ def sync(data, limit=64, vector_limit=48):
             sqlite3.Error,
             AssertionError,
         ) as exc:
-            cache[uid] = dict(pid=pid, rev=rev, error=type(exc).__name__)
+            previous=old.get("cache",{}).get(uid,{})
+            cache[uid]=dict(previous if previous.get("pid")==pid else {},pid=pid,rev=rev,error=type(exc).__name__,read=False)
             errors += 1
+    for uid in pending[done:]:
+        previous=old.get("cache",{}).get(uid)
+        if previous and previous.get("pid")==rows[uid][0]:
+            cache[uid]=dict(previous,more=True,read=False)
+    if since:
+        try:merge(STATE,cache)
+        except (sqlite3.Error,OSError):errors+=1
     for uid, r in cache.items():
         if uid in hits and r.get("read"):
             accepted[uid] = [r["pid"], r["rev"]]
@@ -218,7 +257,9 @@ def sync(data, limit=64, vector_limit=48):
         direct=len(direct_ids),
         recovered=len(all_ids - direct_ids),
         unmatched=len(active.keys() - all_ids),
-        queue=len(pending) - done,
+        queue=len(set(pending[done:]) | {uid for uid,r in cache.items() if r.get("more")}),
+        captured=len({b["mid"] for r in cache.values() for b in r.get("analysis",[]) if b.get("mid")}),
+        reflections=sum(bool(b.get("reflection")) for r in cache.values() for b in r.get("analysis",[])),
         errors=errors,
         excluded=excluded,
         spent=base.get("allowance"),
@@ -232,6 +273,10 @@ def sync(data, limit=64, vector_limit=48):
             for k, a in audit.items()
         ],
     )
+    if since:
+        from reflection import status
+        try:health["spent"]=status(STATE).get("spent",health["spent"])
+        except Exception:health["reflectionUnavailable"]=True
     live = dict(
         policy=base["policy"],
         accepted=accepted,
@@ -256,6 +301,8 @@ def sync(data, limit=64, vector_limit=48):
             current, set(changed), vector_limit
         )
         health["queue"] += health["vectorQueue"]
+    # Preserve prior local analysis, but never schedule or embed suppressed rows.
+    cache.update({k:r for k,r in old.get("cache",{}).items() if k in hidden and hidden[k]==r["pid"]})
     if policy() != base["policy"]:
         raise PermissionError()
     tmp = FILE.with_suffix(".new")
@@ -271,6 +318,8 @@ def overlay(data, base, extras, health):
     live, sources = valid(data)
     if not live:
         return False
+    from curation import visible
+    sources=[s for s in sources if visible(s)]
     extras.extend(sources)
     if health is not None:
         health.update(live["health"])

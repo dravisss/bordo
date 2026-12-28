@@ -181,10 +181,10 @@ function _LegacyNowView() {
   const queue = useQueue();
   const procs = dataset.environment.processes.filter((p) => p.state === 'active');
   const projects = dataset.projects
-    .filter((p) => p.status === 'active')
+    .filter((p) => (p.status === 'active' && !p.portfolioHidden))
     .sort((a, b) => b.lastActivityAt.localeCompare(a.lastActivityAt));
   const recent = dataset.sessions.filter(
-    (s) => !s.archived && Date.parse(s.updatedAt) > Date.now() - 86400000,
+    (s) => (!s.memoryKind || s.memoryKind === 'work') && !s.archived && Date.parse(s.updatedAt) > Date.now() - 86400000,
   );
   const doing = dataset.tasks.filter((t) => t.status === 'doing' && !queue.tasks.includes(t));
   const upcoming = dataset.tasks
@@ -247,7 +247,7 @@ function _LegacyNowView() {
             onClick: () => navigate('environment'),
           },
           {
-            label: 'Sessões em 24h',
+            label: 'Conversas em 24h',
             value: recent.length,
             hint: dataset.sessions.length + ' no índice',
             onClick: () => navigate('sessions'),
@@ -350,7 +350,7 @@ function _LegacyNowView() {
               title={p.name}
               meta={
                 p.nextStep ||
-                dataset.sessions.find((s) => s.projectId === p.id)?.title ||
+                dataset.sessions.find((s) => s.projectId === p.id && (!s.memoryKind || s.memoryKind==='work'))?.title ||
                 when(p.lastActivityAt)
               }
               right={<ActivityStrip14d values={p.activity14d} />}
@@ -365,7 +365,7 @@ function _LegacyNowView() {
       {(() => {
         const harnessesList = ['Hermes', 'Codex', 'Claude', 'Antigravity'] as const;
         const fleet = harnessesList.map((name) => {
-          const sessions = dataset.sessions.filter((s) => s.tool === name && !s.archived);
+          const sessions = dataset.sessions.filter((s) => s.tool === name && !s.archived && (!s.memoryKind || s.memoryKind==='work'));
           const latest = sessions[0];
           const isRunning = Boolean(busy?.participants.includes(name));
           const recent24h = sessions.some(
@@ -505,7 +505,7 @@ export function AttentionView() {
   const seen = queue.answers.filter((a) => a.seen);
   const recent = new Map<string, Set<string>>();
   for (const s of dataset.sessions) {
-    if (!s.updatedAt || s.archived || Date.parse(s.updatedAt) <= Date.now() - 86400000) continue;
+    if (!s.updatedAt || s.archived || (s.memoryKind && s.memoryKind!=='work') || Date.parse(s.updatedAt) <= Date.now() - 86400000) continue;
     if (!recent.has(s.projectId)) recent.set(s.projectId, new Set());
     recent.get(s.projectId)!.add(s.tool);
   }
@@ -694,7 +694,7 @@ export function ResumeView() {
   const sessions = dataset.sessions
     .filter(
       (s) =>
-        !s.archived &&
+        !s.archived && (!s.memoryKind || s.memoryKind==='work') &&
         [s.projectName, s.tool, s.title, s.preview]
           .join(' ')
           .toLocaleLowerCase()

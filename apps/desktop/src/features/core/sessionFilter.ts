@@ -36,7 +36,7 @@ export function sessionMatches(
       (filter.origin === 'linked' && !!s.refs?.length)) &&
     (!term ||
       fold(
-        [s.title, s.projectName, s.preview, s.tool, s.id, s.cwd, s.model, ...(s.refs ?? [])].join(' '),
+        [s.title, s.projectName, s.routine, s.suggestedProject, s.originName, s.preview, s.tool, s.id, s.cwd, s.model, ...(s.refs ?? [])].join(' '),
       ).includes(term))
   );
 }

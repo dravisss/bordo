@@ -154,4 +154,5 @@ def universe():
         links = None
         extras=[]
         coverage={}
+    if health: health["curation"]=dict(Counter(s.get("memoryKind","work") for s in fresh["sessions"] if s["projectId"] in visible))
     return dict(projects=sorted(visible), mentions=mentions, engine="Graphiti / Relate", semantic=links,coverage=coverage,recovered=extras,health=health or None)

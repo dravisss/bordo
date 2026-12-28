@@ -42,7 +42,7 @@ export const DEFAULT_SIDEBAR_CONFIG: SidebarConfig = {
   rightOpen: false,
 };
 
-const RETIRED_SIDEBAR_ITEMS = new Set(['resume', 'sessions']);
+const RETIRED_SIDEBAR_ITEMS = new Set(['resume']);
 
 function sanitizeSidebar(raw: Partial<SidebarConfig>): SidebarConfig {
   const merged: SidebarConfig = {
@@ -56,6 +56,11 @@ function sanitizeSidebar(raw: Partial<SidebarConfig>): SidebarConfig {
   const cleanOrder: Record<string, string[]> = {};
   for (const [group, items] of Object.entries(merged.itemOrder)) {
     cleanOrder[group] = (items ?? []).filter((id) => !RETIRED_SIDEBAR_ITEMS.has(id));
+  }
+  if (!Object.values(cleanOrder).some(items=>items.includes('sessions'))) {
+    const agents=cleanOrder.agents ?? [];
+    agents.splice(agents.indexOf('chat')+1,0,'sessions');
+    cleanOrder.agents=agents;
   }
   return { ...merged, itemOrder: cleanOrder };
 }
@@ -837,7 +842,7 @@ export const useBordoStore = create<BordoState>((set, get) => ({
           : loadSessionTranscript(sess.tool, sess.id, localOnly).then((messages) => {
               if (messages) patchSession({ messages });
             }),
-        localOnly || project?.private || (sess.summary && !force)
+        localOnly || project?.private || (!force && sess.memoryKind && sess.memoryKind !== "work") || (sess.summary && !force)
           ? null
           : summarizeSessionOnDemand(sess, force, excerpt).then((summary) => {
               if (summary) patchSession({ summary });

@@ -40,21 +40,30 @@ def semantic_links(data, coverage, extras=None, health=None, include_rejected=Fa
         for pid in referenced & projects.keys()
         for r in rows_for(data, pid)
     }
+    redirects=data.get('projectRedirects',{})
+    for prev,dest in redirects.items():
+        if dest in projects and prev in referenced:
+            for row in rows_for(data,dest):
+                sessions[prev,row['sessionId']]=digest(prev,row['sessionId'],row['at'],row['excerpt'])
     if extras is not None and snapshot.get("recovered"):
         from atlas_recovery import recovered
 
         found = {s["uid"]:s for s in extras} if dynamic else recovered(data, snapshot)
+        from curation import visible
+        found={uid:s for uid,s in found.items() if visible(s)}
         for uid, s in found.items():
             sessions[s["projectId"], uid] = snapshot["recovered"][uid]["stamp"]
         if not dynamic: extras.extend(found.values())
     refs = {}
     for k, ref in snapshot["refs"].items():
         pid, uid = ref["pid"], ref["uid"]
+        origin=pid
+        pid=redirects.get(pid,pid)
         if pid not in projects:
             continue
         p = projects[pid]
         revision = (
-            sessions.get((pid, uid))
+            sessions.get((origin, uid))
             if uid
             else digest(p["name"], p.get("tags"), p.get("nextStep"), p.get("context"))
         )

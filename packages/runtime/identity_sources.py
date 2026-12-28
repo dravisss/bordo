@@ -112,8 +112,9 @@ def identity(data, base):
         if tree.get("exists") and tree.get("projectId") in active and tree.get("path"):
             roots[str(Path(tree["path"]).resolve())].add(tree["projectId"])
     for uid, rec in base.get("recovered", {}).items():
-        if rec["pid"] in active:
-            explicit[uid].add(rec["pid"])
+        owner=data.get('projectRedirects',{}).get(rec["pid"],rec["pid"])
+        if owner in active:
+            explicit[uid].add(owner)
     known = {s["uid"]: s for s in data["sessions"]}
     hits = {}
     excluded = 0
@@ -163,6 +164,7 @@ def identity(data, base):
                 else uid
             )
             hits[key] = dict(
+                memoryKind=source.get("memoryKind","work") if source else "work",
                 uid=key,
                 id=sid,
                 tool=tool,
@@ -176,6 +178,9 @@ def identity(data, base):
                 external=True,
                 stamp=stamp,
             )
+            if not source:
+                from curation import classify
+                hits[key]["memoryKind"]=classify(dict(hits[key],cwd=cwd),{},True)[0]
 
     for tool, sid, t, cwd, title, stamp in inventory():
         uid = tool.lower() + ":" + sid
@@ -183,7 +188,7 @@ def identity(data, base):
             consider(uid, tool, sid, t, cwd, title, stamp)
     unique = Counter(s["uid"] for s in data["sessions"])
     for uid, s in known.items():
-        if unique[uid] != 1 or s.get("child"):
+        if unique[uid] != 1 or s.get("child") or s.get("autoLinked") or uid in data.get("sessionAssignments",{}):
             continue
         consider(
             uid,

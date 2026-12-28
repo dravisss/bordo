@@ -65,7 +65,8 @@ def allowed(data, pid):
     return matches[0]
 
 
-def rows_for(data, pid):
+def rows_for(data, pid, *, raw=False):
+    from curation import visible
     allowed(data, pid)
     counts = Counter(s["uid"] for s in data["sessions"])
     denied = [
@@ -75,7 +76,7 @@ def rows_for(data, pid):
     ]
     rows = []
     for s in data["sessions"]:
-        if s["projectId"] != pid or counts[s["uid"]] != 1 or s.get("archived"):
+        if s["projectId"] != pid or (not raw and not visible(s)) or counts[s["uid"]] != 1 or s.get("archived"):
             continue
         if s["tool"] not in ("Codex", "Hermes", "Claude", "Antigravity"):
             continue
@@ -85,7 +86,7 @@ def rows_for(data, pid):
             continue
         try:
             at = (
-                datetime.fromisoformat(s["updatedAt"])
+                datetime.fromisoformat(str(s["updatedAt"]).replace("Z","+00:00"))
                 .astimezone(timezone.utc)
                 .isoformat()
             )
@@ -168,6 +169,21 @@ def excerpt(query, row):
             role
         ],
     )
+
+
+def recheck_hits(query, hits, current):
+    """Allow an append only if the same source still returns the exact cited evidence."""
+    latest={r["sessionId"]:r for r in current}
+    for i,hit in enumerate(hits):
+        row=latest.get(hit["sessionId"])
+        if not row or any(row[k]!=hit[k] for k in ("native","source","projectId")):
+            raise PermissionError("Origem indisponível.")
+        if row["revision"]==hit["revision"]:
+            continue
+        checked=excerpt(query,row)
+        if checked["kind"]!=hit["kind"] or checked["excerpt"]!=hit["excerpt"]:
+            raise PermissionError("O trecho mudou. Consulte novamente.")
+        hits[i]=checked
 
 
 def generate(query, evidence):
@@ -335,6 +351,9 @@ def structured(req):
 
 
 def execute(req):
+    from project_identity import normalize, API
+    if req.get("projectId")==API or (isinstance(req.get("projects"),list) and API in req["projects"]):
+        req=normalize(req,dataset())
     if req.get("op") == "knowledgeRefresh":
         from knowledge_ops import refresh
 
@@ -353,6 +372,18 @@ def execute(req):
         data = dataset()
         allowed(data, req.get("projectId"))
         return signals(data, req.get("projectId"))
+    if req.get("op")=="reflectionStatus":
+        from reflection import settings,status
+        if STATE!=ROOT:raise PermissionError()
+        cfg=settings(ROOT)
+        if type(req.get("enabled")) is bool and cfg:
+            cfg["enabled"]=req["enabled"]
+            new=ROOT/("continuous."+str(os.getpid())+".tmp")
+            new.write_text(json.dumps(cfg))
+            new.replace(ROOT/"continuous.json")
+        report=STATE/"last-refresh.json"
+        inc=json.loads(report.read_text()).get("incremental",{}) if report.exists() else {}
+        return dict(status(STATE),**{k:inc.get(k) for k in ("at","captured","queue","errors","reflections")})
     if req.get("op") == "graphitiStatus":
         import tempfile
         from knowledge_graph import project
@@ -462,9 +493,7 @@ def execute(req):
     result = generate(q, hits) if hits else None
     current = memory_dataset()
     recovered_ids = {s["uid"] for s in current["sessions"] if s.get("stamp") and s["projectId"] == pid}
-    valid = {r["revision"] for r in rows_for(current, pid)}
-    if any(r["revision"] not in valid for r in hits):
-        raise PermissionError("A origem mudou. Consulte novamente.")
+    recheck_hits(q, hits, rows_for(current, pid))
     for r in hits:
         if r["sessionId"] in recovered_ids: r["recovered"]=True
         r.pop("native")
@@ -489,8 +518,12 @@ def refresh_due():
     marker=STATE/"last-refresh.json"
     if not marker.exists():return True
     stamp=marker.stat().st_mtime
+    try:
+        if json.loads(marker.read_text()).get("incremental",{}).get("queue",0)>0 and time.time()-stamp>=80:return True
+    except (ValueError,OSError):return True
+    if any(p.exists() and p.stat().st_mtime>stamp for p in (STATE/'continuous.json',STATE/'reflection-dirty',STATE/'curation-dirty')):return True
     return time.time()-stamp>=900 or any(path.exists() and path.stat().st_mtime>stamp for path in
-        (HERE/"live_memory.py", STATE/"identity-audit.json", STATE/"semantic.json"))
+        (HERE/"curator.py",HERE/"project_identity.py",HERE/"curation.py", HERE/"live_memory.py", STATE/"identity-audit.json", STATE/"semantic.json"))
 
 
 def invoke(req):
@@ -518,13 +551,25 @@ def invoke(req):
             timeout=78,
             check=True,
         )
-        return json.loads(child.stdout)
+        result=json.loads(child.stdout)
+        if req.get('op')=='knowledgeRefresh' and result.get('status')=='ready' and STATE==ROOT and (STATE/'continuous.json').exists():
+            try:
+                subprocess.run([str(PY),'-E','-s','-B',str(HERE/'knowledge.py'),'--reflect'],env={'HOME':str(Path.home()),'PATH':'/opt/homebrew/bin:/usr/bin:/bin','LANG':'en_US.UTF-8','GRAPHITI_TELEMETRY_ENABLED':'false'},stdin=subprocess.DEVNULL,capture_output=True,timeout=72,check=True)
+            except (OSError,subprocess.SubprocessError):
+                pass
+        return result
     except (ValueError, OSError, subprocess.SubprocessError):
         return {"error": "O motor local falhou ou excedeu o tempo de consulta."}
 
 
 if __name__ == "__main__":
     os.umask(0o077)
+    if sys.argv[1:]==["--reflect"]:
+        from reflection import run
+        state=run(STATE)
+        if state=="ok":(STATE/"reflection-dirty").touch()
+        print(state)
+        sys.exit(0)
     try:
         print(json.dumps(execute(json.load(sys.stdin)), ensure_ascii=False))
     except PermissionError:

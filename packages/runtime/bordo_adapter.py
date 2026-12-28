@@ -245,6 +245,8 @@ def load_dataset() -> dict[str, Any]:
             if isinstance(row.get("nextStep"),str):
                 p["nextStep"]=row["nextStep"]
             p["apiFields"]={k:originals[p["apiId"]].get(k) for k in ("name","description","subtitle","category","tags","status","updated_at")}
+    from project_identity import unify,portfolio
+    redirects=unify(projects,root_to_id,root_to_name,api_proj_id_map,saved,HOME)
     # Pinned first, then most recent activity
     projects.sort(key=lambda x: x.get("lastActivityAt", ""), reverse=True)
     projects.sort(key=lambda x: not x.get("pinned", False))
@@ -278,7 +280,7 @@ def load_dataset() -> dict[str, Any]:
     # Sessões reais
     sessions: list[dict[str, Any]] = []
     for s in raw_sessions:
-        root = session_root(s)
+        root = roots.get(s["root"],s["root"]) if s["tool"].lower()+":"+str(s.get("id","")) in saved.get("sessionAssignments",{}) else session_root(s)
         tool = s.get("tool", "Codex")
         sid = str(s.get("id", ""))
         uid = f"{tool.lower()}:{sid}"
@@ -294,7 +296,7 @@ def load_dataset() -> dict[str, Any]:
                 "originKind": "desktop" if (s.get("desktop") or s.get("agDesktop") or s.get("native")=="Desktop") else "cli",
                 "updatedAt": iso_from_ts(s.get("t")) if (s.get("t") or 0)>0 else "",
                 "messageCount": s.get("messageCount",0),
-                **{k:s.get(k) for k in ("refs","archived","child","external","desktopOnly","native","cli","model","agDesktop")},
+                **{k:s.get(k) for k in ("parentUid","nativeSource","routine","refs","archived","child","external","desktopOnly","native","cli","model","agDesktop")},
                 "hasAnswer":bool(s.get("answer")), "cli":bool(s.get("cli")) if tool=="Antigravity" else not bool(s.get("desktopOnly")),
                 "preview": s.get("answer") or s.get("title") or "",
                 "cwd": s.get("cwd") or root,
@@ -302,6 +304,30 @@ def load_dataset() -> dict[str, Any]:
             }
         )
 
+    from curation import curate,visible
+    public={p['id']:p for p in projects if p.get('private') is False}
+    for s in sessions:
+        assigned=saved.get("sessionAssignments",{}).get(s["uid"])
+        destination=public.get(alias_ids.get(assigned,assigned))
+        if destination and destination.get("status")!="archived" and s["projectId"] in public and destination["id"]!=s["projectId"]:
+            s.update(originProjectId=s["projectId"],originName=s["projectName"],projectId=destination["id"],projectName=destination["name"])
+    curate(projects,sessions,saved)
+    by_project={p["id"]:p for p in projects}
+    for p in projects:
+        if p["source"]=="mac":
+            p["activity14d"]=[0]*14
+            p["lastActivityAt"]=iso_from_ts(originals[p["apiId"]]["updated_at"]) if p.get("apiId") in originals else iso_from_ts(1)
+    for s in sessions:
+        p=by_project.get(s["projectId"])
+        if not p or not visible(s) or not s["updatedAt"]:continue
+        p["lastActivityAt"]=max(p["lastActivityAt"],s["updatedAt"])
+        age=int((now-dt.datetime.fromisoformat(s["updatedAt"].replace("Z","+00:00")).timestamp())//86400)
+        if 0<=age<14:p["activity14d"][13-age]=min(5,p["activity14d"][13-age]+1)
+    for p in projects:
+        if p['source']=='mac' and not p.get('apiId') and p['status']!='archived':
+            last=dt.datetime.fromisoformat(p['lastActivityAt'].replace('Z','+00:00')).timestamp()
+            p['status']='active' if now-last<21*86400 else 'paused'
+    projects.sort(key=lambda p:p["lastActivityAt"],reverse=True)
     # Entregas reais
     deliverables: list[dict[str, Any]] = []
     for idx, item in enumerate(raw_library):
@@ -417,6 +443,7 @@ def load_dataset() -> dict[str, Any]:
     # Memória Temporal real (decisões salvas + commits Git + eventos da API)
     memory_facts: list[dict[str, Any]] = list(local_decisions)
     for pid,rule in saved.get('projectRules',{}).items():
+        if pid in redirects:continue
         memory_facts.append(dict(id='rule-'+pid,entityId=pid,projectId=pid,kind='fact',title='Preferência do projeto',detail=rule['text'],source='Assistente · preferência local',provenance='local-sqlite',validFrom=rule['updatedAt'],recordedAt=rule['updatedAt']))
     for g in (raw_mem.get("git") or []):
         root = g.get("root", "")
@@ -555,7 +582,7 @@ def load_dataset() -> dict[str, Any]:
         day = dt.datetime.fromisoformat(iso.replace("Z","+00:00")).astimezone().date().isoformat()
         return diary_by_day.setdefault(day,dict(date=day,summary="",commits=[],decisions=[],sessionCountByProject=[]))
     for s in sessions:
-        if not s["updatedAt"]: continue
+        if not visible(s) or not s["updatedAt"]: continue
         items = entry_for(s["updatedAt"])["sessionCountByProject"]
         count = next((x for x in items if x["projectId"]==s["projectId"]),None)
         if count: count["count"]+=1
@@ -571,6 +598,12 @@ def load_dataset() -> dict[str, Any]:
     if not saved.get("legacyRoomsImported"):
         rooms.extend(r for r in old_rooms if r["id"] not in room_ids)
     for room in rooms:
+        for m in room.get("messages",[]):
+            for ref in m.get("references") or []:
+                if isinstance(ref,dict):
+                    for k in ('projectId','id'):
+                        if isinstance(ref.get(k),str) and ref[k] in redirects:ref[k]=redirects[ref[k]]
+            if isinstance(m.get("scopeIds"),list):m["scopeIds"]=list(dict.fromkeys(alias_ids.get(x,x) for x in m["scopeIds"]))
         room['projectIds']=list(dict.fromkeys(alias_ids.get(pid,pid) for pid in room.get('projectIds',[])))
     legacy_drafts=read_json(DATA_DIR/"rascunhos.json",{})
     legacy_assist=legacy_drafts.get("assistant",{}).get("__ALL__",{})
@@ -578,7 +611,9 @@ def load_dataset() -> dict[str, Any]:
     if "assistant" not in drafts and legacy_assist.get("text"):drafts["assistant"]=legacy_assist["text"]
     for old in legacy_drafts.get("pending",[]):
         if isinstance(old,dict) and old.get("room") and old.get("text"):drafts.setdefault(old["room"],old["text"])
+    portfolio(projects,sessions,tasks,memory_facts)
     return {
+        "projectRedirects":redirects,
         "generatedAt": iso_from_ts(acervo.get("at")),
         "projects": projects,
         "tasks": tasks,
@@ -664,11 +699,16 @@ def main() -> None:
                 print(json.dumps({"ok":False,"conflict":True}))
                 return
         if "pinned" in patch: patch["pinsMigrated"]=True
-        for key in ("next","context"):
+        for key in ("next","context","sessionFavorites"):
             if key in patch:
                 patch[key]={**saved.get(key,{}),**patch[key]}
+        if "memoryChoices" in patch:
+            patch["memoryChoices"]={**saved.get("memoryChoices",{}),**patch["memoryChoices"]}
         saved.update(patch)
         write_json_secure(STATE_PATH, saved)
+        if "memoryChoices" in patch or "sessionAssignments" in patch:
+            marker=HOME/"Library/Application Support/BordoNext/intelligence/curation-dirty"
+            if marker.parent.exists():marker.touch()
         print(json.dumps({"ok": True}))
     elif op == "saveRooms":
         write_json_secure(ROOMS_PATH, req.get("rooms") or [])

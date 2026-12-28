@@ -82,7 +82,7 @@ function savePositions(map: Map<string, Point>) {
 export function AtlasWorkspace({
   projects,
   tasks,
-  sessions,
+  sessions: catalog,
   memoryFacts,
   memoryEdges,
   positions,
@@ -117,6 +117,7 @@ export function AtlasWorkspace({
   onAtlasRequest?: AtlasRequest;
   onOpenTask?: (taskId: string) => void;
 }) {
+  const sessions = useMemo(() => catalog.filter(s => !s.archived && (!s.memoryKind || s.memoryKind === 'work')), [catalog]);
   const [global, setGlobal] = useState(false);
   const [view, setView] = useState<AtlasView>('map');
   const [lens, setLens] = useState<Lens>('eco');
@@ -588,7 +589,7 @@ export function AtlasWorkspace({
                 ['list', 'Lista', List],
                 ['lanes', 'Linhas', GitCommitHorizontal],
               ] as const
-            ).filter(([v]) => v !== 'universe' || onUniverse).map(([v, label, Icon]) => (
+            ).map(([v, label, Icon]) => (
               <button
                 key={v}
                 type="button"
@@ -613,9 +614,27 @@ export function AtlasWorkspace({
         </div>
       </div>
 
-      {global && onUniverse && <Universe key={recoveredFocus?.revision} recoveredFocus={recoveredFocus} projects={projects} sessions={sessions}
-        relations={coreData.coreRelations} memory={memoryEdges} load={onUniverse} readRecovered={readRecovered}
-        open={onOpenProject} session={onOpenSession} />}
+      {global && (
+        <Universe
+          key={recoveredFocus?.revision}
+          recoveredFocus={recoveredFocus}
+          projects={projects}
+          sessions={sessions}
+          relations={coreData.coreRelations}
+          memory={memoryEdges}
+          memoryFacts={memoryFacts}
+          tasks={tasks}
+          constellations={constellations}
+          initialProjectId={entity}
+          load={onUniverse ?? (async () => null)}
+          readRecovered={readRecovered}
+          open={onOpenProject}
+          session={onOpenSession}
+          onOpenChat={onOpenChat}
+          onOpenMemory={onOpenMemory}
+          onOpenTask={onOpenTask}
+        />
+      )}
       {/* Palco original do Atlas + Ficha 360° integrada */}
       <div inert={global || undefined} style={global ? {position:"absolute", visibility:"hidden",pointerEvents:"none",inset:0} : undefined} className="atlas-split flex gap-3 flex-1 min-h-[540px]">
         <div className="bg-card border border-line rounded-[8px] flex-1 flex flex-col overflow-hidden min-h-[520px] min-w-0">

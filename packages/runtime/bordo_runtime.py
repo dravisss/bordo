@@ -216,7 +216,7 @@ def main() -> None:
         res = query_memory(req)
     elif op == "environment":
         res = {"ok": True, "environment": sample_environment()}
-    elif op in ("graphitiStatus","knowledgeRefresh"):
+    elif op in ("graphitiStatus","knowledgeRefresh","reflectionStatus"):
         from knowledge import invoke
         res = invoke(req)
     else:

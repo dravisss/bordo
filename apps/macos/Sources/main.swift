@@ -428,7 +428,7 @@ final class BordoAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHa
                 self?.resolveJS(web, token: token, rawJSON: ok ? "{\"ok\":true}" : "{\"ok\":false}")
             }
 
-        case "recordFact", "queryMemory", "graphitiStatus":
+        case "recordFact", "queryMemory", "graphitiStatus", "reflectionStatus":
             guard let rt = scriptURL("bordo_runtime.py") else { return }
             runPythonJSON(script: rt, payload: body) { [weak self] out in
                 self?.resolveJS(web, token: token, rawJSON: out ?? "null")

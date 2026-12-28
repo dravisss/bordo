@@ -45,6 +45,17 @@ def _call_hermes(prompt, timeout=115):
     return result["text"], result.get("usage") or {}
 
 
+def work_session(s):
+    from curation import classify
+    uid=s["tool"].lower()+":"+s["id"]
+    try: choice=json.loads((STORE/"bordo_next_state.json").read_text()).get("memoryChoices",{}).get(uid)
+    except (OSError,ValueError): choice=None
+    if choice in ("work","omit"):return choice=="work"
+    from curator import read
+    if read().get('rows',{}).get(uid,{}).get('kind'):return False
+    return classify(s,{},False)[0]=="work"
+
+
 def snapshot(state, roots, index):
     known = {p["root"] for p in index["projects"] if p["root"].startswith("/")}
     if not roots or not set(roots) <= known:
@@ -58,6 +69,7 @@ def snapshot(state, roots, index):
             or s.get("archived")
             or uid in state.get("assign", {})
             or s["tool"].lower()+":"+s["id"] in state.get("sessionAssignments", {})
+            or not work_session(s)
             or s.get("cwd") == str(WORK)
             or s["tool"] not in ("Codex", "Claude", "Antigravity", "Hermes")
         ):
@@ -232,7 +244,7 @@ def skill_ideas(req):
         return re.sub(r"https?://\S+|/Users/\S+|[\w.+-]+@[\w.-]+|[a-zA-Z0-9_-]{32,}", "[omitido]",line)
     for row in sorted(index["sessions"],key=lambda x:-x["t"]):
         uid=row["tool"]+row["id"]
-        if uid not in req.get("uids",[]) or row.get("external") or row.get("archived") or names.get(row["root"])!=project or state.get("assign",{}).get(uid,project)!=project:
+        if uid not in req.get("uids",[]) or not work_session(row) or row.get("external") or row.get("archived") or names.get(row["root"])!=project or state.get("assign",{}).get(uid,project)!=project:
             continue
         title=safe(row.get("title"),120)
         excerpt=safe(row.get("answer"),450)
@@ -310,6 +322,10 @@ def handle(req, invoke=analyze):
     index["projects"] = [{**p, "name": p.get("name") or p["root"]} for p in index["projects"]]
     group = next((g for g in distinct_projects(index, old, settings)
                   if g["name"] == project and sorted(set(r for r in g["roots"] if r.startswith("/"))) == roots), None)
+    if project in ('Bordo','Bordo Next'):
+        from bordo_adapter import load_dataset
+        from project_identity import APP
+        group=next((p for p in load_dataset()['projects'] if p['name']==project and p['id']==APP and not p.get('private') and p.get('repositories')),None)
     if not group or not roots or sorted(set(r for r in group["roots"] if r.startswith("/"))) != roots:
         return dict(error="O projeto mudou. Atualize o índice antes de continuar.", blocked=True)
     rows = snapshot(state, roots, index)

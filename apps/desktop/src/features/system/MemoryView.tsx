@@ -1,3 +1,4 @@
+import { isWorkConversation } from '@bordo/domain';
 import { useGraphHealth } from './useGraphHealth';
 import React, { useMemo, useState } from 'react';
 import { MemoryFactCard } from '@/components/memory/memory-fact-card';
@@ -78,7 +79,7 @@ export function MemoryView() {
       source: f.source + ' · registrado em ' + fmt(f.recordedAt),
       detail: f.detail,
     }));
-    for (const s of dataset.sessions)
+    for (const s of dataset.sessions.filter(isWorkConversation))
       out.push({
         key: 'session:' + s.uid,
         date: s.updatedAt,
@@ -170,7 +171,7 @@ export function MemoryView() {
         layers={[
           {
             layer: 'session',
-            factCount: dataset.sessions.length,
+            factCount: dataset.sessions.filter(isWorkConversation).length,
             retention: 'local',
             note: 'conversas indexadas',
           },
@@ -578,7 +579,7 @@ export function MemoryView() {
               },
             ];
             const relatedSessions = dataset.sessions
-              .filter((s) => s.projectId === inspectedFact.projectId)
+              .filter((s) => s.projectId === inspectedFact.projectId && isWorkConversation(s))
               .slice(0, 2);
             for (const s of relatedSessions) {
               evs.push({

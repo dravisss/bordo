@@ -16,6 +16,7 @@ EVIDENCE_POLICY = (
     "explique as diferenças e pergunte antes de propor mudanças ou delegações. "
     "Para priorizar, faça primeiro uma única busca na coleção overview (tarefas e alertas juntos). "
     "Em Todos, a tela visível é contexto. Compare o conjunto antes de restringir por projeto, salvo pedido específico. "
+    "Cadastros com familyName igual são aliases prováveis. Conte juntos na visão geral, preserve os IDs e confirme a pasta antes de agir. Sessões listadas são conversas de trabalho curadas. "
     "Se as duas páginas estão completas, não repita a busca. Só investigue outras fontes se a escolha depender disso. "
     "Em comparações de prioridade, indique a hora local da consulta (readAt), a fonte, prazo, "
     "dependências e esforço conhecido. Se faltar estimativa, delimite um primeiro passo e diga "
@@ -27,9 +28,9 @@ EVIDENCE_POLICY = (
 )
 
 FIELDS = {
- 'projects':'id name root roots branch status source apiId category lastActivityAt nextStep updatedAt',
+ 'projects':'id name projectKind familyName aliases root roots branch status source apiId category lastActivityAt nextStep updatedAt',
  'tasks':'id projectId title owner criteria sessionUid decisionId source status dueDate updatedAt',
- 'sessions':'uid projectId tool title updatedAt originKind',
+ 'sessions':'uid projectId familyName topics tool title updatedAt originKind',
  'deliverables':'id projectId title collection version approvedAt approvalSource origins contentId legacyApproval approved favorite updatedAt kind',
  'memoryFacts':'id projectId title detail kind source validFrom validTo supersededBy',
  'attention':'id projectId title kind destination snoozedUntil resolution evidence reason consequence resolved createdAt',
@@ -99,6 +100,8 @@ def git_identity(root):
 class Desk:
     def __init__(self,data,ids):
         if not isinstance(ids,list) or any(not isinstance(i,str) for i in ids):raise ValueError('Escopo inválido')
+        from project_identity import normalize
+        ids=normalize({"projects":ids},data)["projects"]
         self.read_at=datetime.now().astimezone().isoformat(timespec="seconds")
         self.data=data
         self.global_scope=not ids
@@ -125,6 +128,9 @@ class Desk:
                 rooms.append(dict(r,messages=msgs,title=r.get('title') if len(msgs)==len(r.get('messages',[])) else 'Sala · '+', '.join(self.projects[i]['name'] for i in ids)))
             return rooms
         raw=self.data['environment'].get(k,[]) if k in ('worktrees','processes') else self.data.get(k,[])
+        if k=='sessions':
+            from curation import visible
+            raw=[s for s in raw if visible(s)]
         if self.denied and k in ('deliverables','skills','sessions','worktrees','processes'):
             raw=[r for r in raw if not any(Path(r.get('path') or r.get('cwd') or '/').is_relative_to(blocked) for blocked in self.denied)]
         if k=='tasks' and self.global_scope:

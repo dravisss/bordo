@@ -1,3 +1,4 @@
+import { isWorkConversation } from '@bordo/domain';
 import React, { useMemo, useState } from 'react';
 import {
   ArrowUpRight,
@@ -181,7 +182,7 @@ export function OperationalPanelView() {
 
   const projectRows = useMemo(() => {
     const sessByProj = new Map<string, SessionRecord[]>();
-    for (const s of dataset.sessions) {
+    for (const s of dataset.sessions.filter(isWorkConversation)) {
       if (s.archived) continue;
       const arr = sessByProj.get(s.projectId) ?? [];
       arr.push(s);
@@ -217,7 +218,7 @@ export function OperationalPanelView() {
     }
 
     return dataset.projects
-      .filter((p) => p.status !== 'archived')
+      .filter((p) => p.status !== 'archived' && (!p.portfolioHidden || procsByProj.has(p.id) || wtByProj.has(p.id)))
       .map((p) => {
         const ps = (sessByProj.get(p.id) ?? []).sort((a, b) =>
           (b.updatedAt || '').localeCompare(a.updatedAt || ''),
@@ -283,7 +284,7 @@ export function OperationalPanelView() {
       title: string;
       at: string;
     }> = [];
-    for (const s of dataset.sessions) {
+    for (const s of dataset.sessions.filter(isWorkConversation)) {
       if (s.archived || !s.updatedAt) continue;
       if (!HARNESSES.includes(s.tool as HarnessId)) continue;
       items.push({
@@ -1336,7 +1337,7 @@ export function OperationalPanelView() {
 
       {/* Histograma 30d × Harnesses sempre visível abaixo do painel principal */}
       <SessionHistogram30d
-        sessions={dataset.sessions}
+        sessions={dataset.sessions.filter(isWorkConversation)}
         selectedDate={histDate}
         onSelectDate={setHistDate}
       />

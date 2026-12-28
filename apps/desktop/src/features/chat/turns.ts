@@ -40,7 +40,7 @@ function evidence(data: BordoDataset, targets: Project[]) {
       const meta = [p.name, p.status, p.lastActivityAt.slice(0, 10)];
       if (targets.length) {
         const tasks = data.tasks.filter((t) => t.projectId === p.id && t.status !== 'completed').slice(0, 6);
-        const sessions = data.sessions.filter((t) => t.projectId === p.id).slice(0, 4);
+        const sessions = data.sessions.filter((t) => t.projectId === p.id && !t.archived && (!t.memoryKind || t.memoryKind === "work")).slice(0, 4);
         const procs = data.environment.processes.filter((t) => t.projectId === p.id);
         meta.push(
           p.context?.slice(0, 650) || '',

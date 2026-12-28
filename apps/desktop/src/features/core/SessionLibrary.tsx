@@ -31,14 +31,14 @@ const lenses = [
 ] as const;
 const tools = ['Codex', 'Claude', 'Antigravity', 'Hermes'];
 export const topicOf = (s: Session) =>
-  s.subject && s.subject !== s.tool && s.subject !== s.native
+  s.topics?.[0] || (s.subject && s.subject !== s.tool && s.subject !== s.native
     ? s.subject
     : s.title
         .replace(/^(?:@\S+|#+|\[.*?\])\s*/, '')
         .trim()
         .split(/[\s·:–—-]+/)
         .slice(0, 2)
-        .join(' ') || 'Sem assunto';
+        .join(' ') || 'Sem assunto');
 import {periodOf,sessionMatches} from './sessionFilter';
 export {periodOf};
 const txt = (s: string) => s.replace(/\s+/g, ' ').trim();
@@ -81,21 +81,41 @@ export function SessionsView({ projectId }: { projectId?: string }) {
         .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
     [dataset.sessions, projectId],
   );
+  const [view, setView] = useState('work');
+  const scope = filter.origin === 'child' || filter.origin === 'archive' || ('allowed' in filter && filter.allowed) ? 'all' : view;
+  const accepts = (s: Session, mode: string) => {
+    const kind = s.memoryKind ?? (s.archived ? 'archive' : s.child ? 'execution' : 'work');
+    if (mode==='favorites') return !!s.favorite;
+    if (mode==='ongoing') return !!s.inProgress;
+    if (mode==='operations') return ['test','casual','omit'].includes(kind);
+    return mode==='all' || mode===kind;
+  };
+  const changeView=(v:string)=>{
+    setView(v);
+    setFocused(null);
+    useBordoStore.setState({activeSessionUid:null});
+    setFilter(f=>({...f,project:all.some(x=>x.projectId===f.project && accepts(x,v))?f.project:'',origin:['child','archive'].includes(f.origin)?'':f.origin}));
+  };
+  const scoped = useMemo(() => {
+    const list=all.filter(s=>accepts(s,scope));
+    return scope==='ongoing' ? list.sort((a,b)=>(b.memoryScore??0)-(a.memoryScore??0)) : list;
+  }, [all,scope]);
   const now = Date.parse(dataset.generatedAt) || Date.now();
   const sessions = useMemo(
     () =>
-      all.filter(
+      scoped.filter(
         (s) =>
 sessionMatches(s,filter,term,now),
       ),
-    [all, term, filter, now],
+    [scoped, term, filter, now],
   );
   const groups = useMemo(() => {
     const buckets = new Map<string, Session[]>();
     for (const s of sessions) {
       const name =
+        scope==='automation' ? [s.routine || s.title,s.tool,s.projectName].join(' · ') :
         (group === 'project'
-          ? s.projectName
+          ? s.familyName || s.projectName
           : group === 'harness'
             ? s.tool
             : group === 'topic'
@@ -105,23 +125,23 @@ sessionMatches(s,filter,term,now),
       buckets.get(name)!.push(s);
     }
     return [...buckets];
-  }, [group, sessions, now]);
+  }, [group, sessions, now,scope]);
   const projects = useMemo(
     () =>
-      [...new Map(all.map((s) => [s.projectId, s.projectName || 'Sem projeto'])).entries()].sort((a, b) =>
+      [...new Map(scoped.filter(s=>s.projectId).map((s) => [s.projectId, s.projectName || 'Sem projeto'])).entries()].sort((a, b) =>
         a[1].localeCompare(b[1], 'pt-BR'),
       ),
-    [all],
+    [scoped],
   );
   useEffect(() => {
     grow({});
     more(30);
-    collapse(new Set());
-  }, [term, group, filter, projectId]);
+    collapse(scope==="automation"?new Set(groups.map(([name])=>name)):new Set());
+  }, [term, group, filter, projectId, scope]);
   useEffect(() => {
     setFocused(activeSessionUid);
   }, [activeSessionUid]);
-  const selected = sessions.find((s) => s.uid === focused);
+  const selected = all.find((s) => s.uid === focused);
   const pick = (s: Session) => {
     setFocused(s.uid);
     void selectSessionDetail(s.uid);
@@ -167,17 +187,18 @@ sessionMatches(s,filter,term,now),
         <time className="ml-auto whitespace-nowrap">{s.updatedAt?stamp(s.updatedAt):'Sem data'}</time>
       </span>
       <span className="block truncate mt-1 text-[14px] font-medium text-ink">
-        {s.child ? '↳ ' : ''}
+        {s.favorite && '★ '}{s.incident && 'Falha possível · '}{s.child ? '↳ ' : ''}
         {txt(s.title)}
       </span>
       <span className="block text-[12px] text-ink-quiet truncate mt-0.5">
-        {s.archived ? 'Arquivada · ' : ''}
+        {s.memoryKind==='review' ? s.memoryReason+' · ' : s.memoryKind && s.memoryKind !== 'work' ? s.memoryLabel + ' · ' : ''}
+        {!!s.childUids?.length && s.childUids.length + (s.childUids.length===1 ? ' execução · ' : ' execuções · ')}
         {s.originKind === 'desktop' ? 'Desktop' : 'CLI'}
         {s.external ? ' · Externa' : ''}
         {s.refs?.length ? ' · ' + s.refs.length + ' arquivos' : ''}
         {s.summary
           ? ' · ' + s.summary.sentence
-          : s.preview && s.preview !== s.title
+          : s.preview && s.preview !== s.title && !/^(Status(?: do goal)?:|O Bordo medeia|<system)/i.test(s.preview)
             ? ' · ' + txt(s.preview).slice(0, 170)
             : ''}
       </span>
@@ -195,8 +216,8 @@ sessionMatches(s,filter,term,now),
       </Button>
     );
   const subgroup = (items: Session[], key: string) => {
-    if (group !== 'harness') {
-      const shown = loaded[key] ?? (group === 'period' ? 16 : 5);
+    if (group !== 'harness' || scope==='automation') {
+      const shown = loaded[key] ?? (scope==='automation' ? 5 : group === 'period' ? 16 : 5);
       return (
         <>
           {items.slice(0, shown).map(row)}
@@ -206,8 +227,9 @@ sessionMatches(s,filter,term,now),
     }
     const ps = new Map<string, Session[]>();
     for (const s of items) {
-      if (!ps.has(s.projectId)) ps.set(s.projectId, []);
-      ps.get(s.projectId)!.push(s);
+      const family = s.familyId ?? s.projectId;
+      if (!ps.has(family)) ps.set(family, []);
+      ps.get(family)!.push(s);
     }
     const visible = loaded[key] ?? 6;
     return (
@@ -217,7 +239,7 @@ sessionMatches(s,filter,term,now),
           const shown = loaded[k] ?? (ps.size === 1 ? 20 : 3);
           return (
             <div key={id} className="ml-3 border-l border-line-soft">
-              {heading(list[0]?.projectName || 'Sem projeto', list.length, k)}
+              {heading(list[0]?.familyName || list[0]?.projectName || 'Sem projeto', list.length, k)}
               {!closed.has(k) && (
                 <>
                   {list.slice(0, shown).map(row)}
@@ -234,6 +256,7 @@ sessionMatches(s,filter,term,now),
   const visible = limitGroups.slice(0, cap).map(({ name, items }) => (
     <section key={name} className="rounded-lg bg-card border border-line overflow-hidden">
       {heading(name, items.length, name)}
+      {scope==='automation' && <p className="px-3 pb-2 text-xs text-ink-quiet">Última execução {items[0]?.updatedAt ? stamp(items[0].updatedAt) : 'sem data'}{items.some(x=>x.incident) ? ' · '+items.filter(x=>x.incident).length+' com indícios de falha' : ''}</p>}
       {!closed.has(name) && subgroup(items, name)}
     </section>
   ));
@@ -259,9 +282,23 @@ sessionMatches(s,filter,term,now),
         />
       </div>
       <div className="flex flex-wrap items-center gap-1.5">
+        {([['work','Conversas'],['ongoing','Em andamento'],['favorites','Favoritas'],['review','A conferir']] as const).map(([id,label])=>
+          <PillFilter key={id} active={scope===id} onClick={()=>changeView(id)}>{label} · {all.filter(x=>accepts(x,id)).length}</PillFilter>)}
+        <div className="ml-auto">
+          <Filter label="Tipo de atividade" value={scope} options={
+            [['work','Histórico operacional…'],['ongoing','Em andamento'],['favorites','Favoritas'],['review','A conferir'],['automation','Automações'],['execution','Execuções'],['operations','Testes e avulsas'],['all','Histórico completo']]
+              .map(([k,label]):[string,string]=>[k,['work','ongoing','favorites','review'].includes(k)?'Histórico operacional…':label+' · '+all.filter(s=>accepts(s,k)).length])
+              .filter(([k])=>!['work','ongoing','favorites','review'].includes(k) || k===scope || (k==='work' && !['ongoing','favorites','review'].includes(scope)))
+          } set={changeView}/>
+        </div>
+      </div>
+      {scope==='review' && <p className="text-xs text-ink-quiet">Abra para decidir onde guardar a conversa. Até lá, ela fica fora da memória dos projetos.</p>}
+      {scope==='ongoing' && <p className="text-xs text-ink-quiet">Últimos 7 dias e pendências do mês, priorizando favoritas e decisões.</p>}
+      <div className="flex flex-wrap items-center gap-1.5">
+
         {['', ...tools].map((t) => (
           <PillFilter key={t} active={filter.tool === t} onClick={() => adjust('tool')(t)}>
-            {t || 'Todos'} · {t ? all.filter((s) => s.tool === t).length : all.length}
+            {t || 'Todos'} · {t ? scoped.filter((s) => s.tool === t).length : scoped.length}
           </PillFilter>
         ))}
         {!projectId && (
@@ -392,6 +429,20 @@ function Reader({ session: s, close }: { session: Session; close: () => void }) 
   const hasPreview = !!s.preview && txt(s.preview)!==txt(s.title);
   const hasExcerpt=hasPreview || messages?.some(m=>m.role==='assistant' && m.text.trim());
   const project = dataset.projects.find((p) => p.id === s.projectId);
+  const relatives = dataset.sessions.filter(x=>x.projectId===s.projectId && (x.uid===s.parentUid || x.parentUid===s.uid));
+  const favorite = async () => {
+    const saved=await invokeNative<{ok:boolean}>('saveState',{patch:{sessionFavorites:{[s.uid]:!s.favorite}}});
+    const data=saved?.ok ? await loadRealDataset() : null;
+    if (data) useBordoStore.getState().applyNativeDataset(data);
+    else useBordoStore.getState().notify('Não foi possível salvar a favorita.');
+  };
+  const choose = async (value:string) => {
+    const saved = await invokeNative<{ok:boolean}>('saveState',{patch:{memoryChoices:{[s.uid]:value}}});
+    const data=saved?.ok ? await loadRealDataset() : null;
+    if (!data) return useBordoStore.getState().notify('Não foi possível atualizar a memória.');
+    useBordoStore.getState().applyNativeDataset(data);
+    useBordoStore.getState().notify('Classificação salva. O grafo será atualizado no próximo ciclo.');
+  };
   const relink = async (id: string) => {
     if (!id || id === s.projectId) return;
     const map = (dataset as { sessionAssignments?: Record<string, string> }).sessionAssignments;
@@ -408,7 +459,8 @@ function Reader({ session: s, close }: { session: Session; close: () => void }) 
       <div className="flex items-center gap-2 text-xs text-ink-quiet">
         <AgentBadge agent={s.tool} />
         {s.model} · {s.updatedAt?stamp(s.updatedAt):'Sem data'}
-        <Button variant="ghost" size="sm" className="ml-auto" aria-label="Fechar sessão" onClick={close}>
+        <Button variant="ghost" size="sm" className="ml-auto" aria-pressed={!!s.favorite} onClick={()=>void favorite()}>{s.favorite?'★ Favorita':'☆ Favoritar'}</Button>
+        <Button variant="ghost" size="sm" aria-label="Fechar sessão" onClick={close}>
           <X size={15} />
         </Button>
       </div>
@@ -429,6 +481,29 @@ function Reader({ session: s, close }: { session: Session; close: () => void }) 
         {s.archived && <Badge tone="warn">Arquivada</Badge>}
         {s.external && <Badge>Externa</Badge>}
       </div>
+      {s.memoryLabel && <div className="my-3 border-y border-line-soft py-3 text-xs text-ink-quiet space-y-2">
+        <p><strong className="text-ink">{s.memoryLabel}</strong> · {s.memoryReason}</p>
+        {s.autoLinked && <p>Origem · {s.originName} <button className="underline" onClick={()=>void choose('work')}>Desfazer vínculo automático</button></p>}
+        {s.memoryKind==='review' && <>
+          {s.curatorVerdict && <p>Hermes · vínculo sem confirmação suficiente</p>}
+          <div className="flex flex-wrap gap-2">
+            {s.suggestedId && <Button size="sm" onClick={()=>void relink(s.suggestedId!)}>Vincular a {s.suggestedProject}</Button>}
+            <Button variant="ghost" size="sm" onClick={()=>void choose('work')}>Manter aqui</Button>
+            <Button variant="ghost" size="sm" onClick={()=>void choose('omit')}>Fora da memória</Button>
+          </div>
+        </>}
+        {s.topics?.length ? <p>{s.topics.join(' · ')}</p> : null}
+        {project?.aliases?.length ? <p>Também cadastrado como {project.aliases.join(', ')}</p> : null}
+        {project?.possibleAlias && <p>Nome semelhante a {project.possibleAlias} · pastas distintas</p>}
+        {!s.archived && <Filter label="Uso na memória" value={s.memoryChoice || 'auto'}
+          options={[[ 'auto','Classificação automática'],['work','Incluir na memória'],['omit','Deixar fora da memória']]}
+          set={v=>void choose(v)}/>}
+        {relatives.length>0 && <details>
+          <summary className="cursor-pointer">Conversa e execuções relacionadas · {relatives.length}</summary>
+          {relatives.map(x=><button key={x.uid} className="block w-full text-left truncate py-1 hover:text-moss" title={x.title}
+            onClick={()=>void selectSessionDetail(x.uid)}>{x.uid===s.parentUid?'↑ Origem':'↳ '+x.tool} · {x.title}</button>)}
+        </details>}
+      </div>}
       <div className="flex flex-wrap gap-1.5 mb-4">
         {!s.desktopOnly && !(s.tool === 'Antigravity' && !s.cli) && (
           <Button variant="primary" size="sm" onClick={() => void resumeSession(s)}>
@@ -452,7 +527,7 @@ function Reader({ session: s, close }: { session: Session; close: () => void }) 
           </Button>
         )}
       </div>
-      <details className="mb-3 text-xs text-ink-quiet">
+      <details key={s.uid} open={s.memoryKind==="review" && !s.suggestedId} className="mb-3 text-xs text-ink-quiet">
         <summary className="cursor-pointer">Identificação e pasta</summary>
         <p className="font-mono mt-1 break-all">{s.id}</p>
         <p>{s.cwd}</p>
@@ -464,7 +539,7 @@ function Reader({ session: s, close }: { session: Session; close: () => void }) 
               options={[
                 ['', 'Escolha um projeto'],
                 ...dataset.projects
-                  .filter((p) => p.source !== 'api')
+                  .filter((p) => !p.private && p.status!=='archived').sort((a,b)=>a.name.localeCompare(b.name,'pt-BR'))
                   .map((p): [string, string] => [p.id, p.name]),
               ]}
               value={s.projectId}
