@@ -456,8 +456,8 @@ export function ProjectPortfolioCard({
       onClick={onOpen}
       className="rounded-[10px] border border-line bg-card p-3.5 flex flex-col gap-2.5 cursor-pointer hover:border-moss transition-colors"
     >
-      <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0">
+      <div className="flex items-start justify-between gap-3">
+        <div className="flex-1 min-w-0">
           <div className="flex items-center gap-1.5">
             <button
               type="button"
@@ -470,7 +470,12 @@ export function ProjectPortfolioCard({
             >
               <Pin className={cx('w-3.5 h-3.5', project.pinned && 'text-terracotta fill-terracotta')} />
             </button>
-            <span className="font-editorial text-[17px] text-ink truncate">{project.name}</span>
+            <span
+              className="font-editorial text-[17px] leading-snug text-ink truncate"
+              title={project.name}
+            >
+              {project.name}
+            </span>
             <span className={cx('text-[11px] shrink-0', trendCls)}>{trendSym}</span>
           </div>
           <div className="font-mono text-[10.5px] text-ink-quiet truncate pl-5">
@@ -478,14 +483,16 @@ export function ProjectPortfolioCard({
             {project.branch ? ` · ⎇ ${project.branch}` : ''}
           </div>
         </div>
-        <MiniChart
-          values={project.activity14d ?? [0, 0, 0, 0]}
-          variant="area"
-          tone="success"
-          width={78}
-          height={20}
-          ariaLabel={`Ritmo de ${project.name}`}
-        />
+        <div className="w-[72px] shrink-0 pt-1">
+          <MiniChart
+            values={project.activity14d ?? [0, 0, 0, 0]}
+            variant="area"
+            tone="success"
+            width={72}
+            height={20}
+            ariaLabel={`Ritmo de ${project.name}`}
+          />
+        </div>
       </div>
 
       <div className="text-[11.5px] text-ink-soft truncate">

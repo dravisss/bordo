@@ -89,7 +89,7 @@ export function MiniChart({
               .join(" ")
           : undefined
       }
-      className={cn("block w-full overflow-visible", className)}
+      className={cn("block shrink-0 overflow-visible", className)}
       preserveAspectRatio="none"
     >
       {ariaLabel && <title id={titleId}>{ariaLabel}</title>}
