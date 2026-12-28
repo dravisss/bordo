@@ -23,9 +23,8 @@ type Preset = 'perspective' | 'top' | 'side';
 function detectLightMode(): boolean {
   if (typeof document === 'undefined') return false;
   const el = document.documentElement;
-  if (el.getAttribute('data-theme') === 'light') return true;
-  if (el.classList.contains('dark')) return false;
-  return !window.matchMedia?.('(prefers-color-scheme: dark)').matches;
+  if (el.getAttribute('data-theme') === 'dark' || el.classList.contains('dark')) return false;
+  return true;
 }
 
 function createNodeTexture(hex: string, isLight: boolean): THREE.CanvasTexture | null {
@@ -593,24 +592,24 @@ export default function TemporalCone3D({
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-2">
-        <div className="inline-flex rounded-lg border border-line bg-card p-0.5">
+        <div className="bg-graph-seg">
           <button
             type="button"
-            className={`rounded-md px-2.5 py-1 text-xs ${!onlyRevised ? 'bg-accent text-white font-medium' : 'text-muted-foreground hover:text-foreground'}`}
+            className={`bg-graph-seg-btn ${!onlyRevised ? 'active-primary' : ''}`}
             onClick={() => setOnlyRevised(false)}
           >
             Tudo ({items.length})
           </button>
           <button
             type="button"
-            className={`rounded-md px-2.5 py-1 text-xs ${onlyRevised ? 'bg-accent text-white font-medium' : 'text-muted-foreground hover:text-foreground'}`}
+            className={`bg-graph-seg-btn ${onlyRevised ? 'active-primary' : ''}`}
             onClick={() => setOnlyRevised(true)}
           >
             Só revisões ({totalRev})
           </button>
         </div>
 
-        <div className="inline-flex rounded-lg border border-line bg-card p-0.5">
+        <div className="bg-graph-seg">
           {(
             [
               ['perspective', 'Perspectiva'],
@@ -621,7 +620,7 @@ export default function TemporalCone3D({
             <button
               key={id}
               type="button"
-              className={`rounded-md px-2.5 py-1 text-xs ${preset === id ? 'bg-secondary text-foreground font-medium' : 'text-muted-foreground hover:text-foreground'}`}
+              className={`bg-graph-seg-btn ${preset === id ? 'active' : ''}`}
               onClick={() => {
                 setPreset(id);
                 apiRef.current?.setPreset(id);
@@ -634,19 +633,19 @@ export default function TemporalCone3D({
 
         <button
           type="button"
-          className={`ml-auto rounded-lg border px-2.5 py-1 text-xs ${autoRotate ? 'border-accent bg-accent text-white' : 'border-line bg-card text-foreground'}`}
+          className={`bg-graph-btn bg-graph-btn-sm ml-auto ${autoRotate ? 'bg-graph-btn-primary' : ''}`}
           onClick={() => setAutoRotate((v) => !v)}
         >
           ⟳ Girar
         </button>
       </div>
 
-      <div className="grid grid-cols-1 gap-3 lg:grid-cols-[minmax(0,1fr)_340px]">
-        <div className="overflow-hidden rounded-xl border border-line bg-card">
+      <div className="bg-graph-split">
+        <div className="bg-graph-stage">
           {/* Scalable Category + Project picker */}
-          <div className="flex flex-wrap items-center gap-1.5 border-b border-line bg-card/80 px-3 py-2">
+          <div className="flex flex-wrap items-center gap-1.5 border-b border-line px-3 py-2" style={{ background: 'var(--g-paper)' }}>
             <select
-              className="rounded-full border border-line bg-background px-2.5 py-1 text-xs text-foreground"
+              className="bg-graph-select rounded-full"
               value={focusProjectId}
               onChange={(e) => {
                 const v = e.target.value;
@@ -664,7 +663,7 @@ export default function TemporalCone3D({
 
             <button
               type="button"
-              className={`rounded-full border px-2.5 py-1 text-xs ${focusCategory === 'all' ? 'border-accent bg-accent/15 text-foreground font-medium' : 'border-line text-muted-foreground hover:text-foreground'}`}
+              className={`bg-graph-chip ${focusCategory === 'all' ? 'active' : ''}`}
               onClick={() => {
                 setFocusCategory('all');
                 setFocusProjectId('all');
@@ -677,7 +676,7 @@ export default function TemporalCone3D({
               <button
                 key={c.name}
                 type="button"
-                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs ${focusCategory === c.name ? 'text-foreground font-medium' : 'border-line text-muted-foreground hover:text-foreground'}`}
+                className={`bg-graph-chip inline-flex items-center gap-1.5 ${focusCategory === c.name ? 'active' : ''}`}
                 style={focusCategory === c.name ? { borderColor: c.color, backgroundColor: `${c.color}22` } : undefined}
                 onClick={() => {
                   const next = focusCategory === c.name ? 'all' : c.name;
@@ -711,17 +710,18 @@ export default function TemporalCone3D({
             <div className="pointer-events-none absolute inset-0 z-10 overflow-hidden">
               <div
                 ref={labelRef}
-                className="absolute hidden -translate-x-1/2 -translate-y-1/2 whitespace-nowrap rounded-full border border-white/60 bg-accent px-2.5 py-0.5 text-[11px] font-medium text-white shadow"
+                className="absolute hidden -translate-x-1/2 -translate-y-1/2 whitespace-nowrap rounded-full border border-white/60 px-2.5 py-0.5 text-[11px] font-medium text-white shadow"
+                style={{ background: 'var(--g-moss)' }}
               />
             </div>
 
             <div className="absolute left-3 top-1/2 z-20 flex -translate-y-1/2 flex-col gap-1.5">
               {(
                 [
-                  [0, 'Superfície · 48h', '#569d82'],
-                  [1, 'Recente · 2–7d', '#6aa7ce'],
-                  [2, 'Intermed. · 7–30d', '#e4ac4e'],
-                  [3, 'Subsolo · +30d', '#ae96e6'],
+                  [0, 'Superfície · 48h', '#315c4c'],
+                  [1, 'Recente · 2–7d', '#2f6c94'],
+                  [2, 'Intermed. · 7–30d', '#9a6a12'],
+                  [3, 'Subsolo · +30d', '#6a4fb2'],
                 ] as const
               ).map(([idx, label, col]) => (
                 <button
@@ -732,15 +732,17 @@ export default function TemporalCone3D({
                     setActiveBand(next);
                     apiRef.current?.focusBand(next);
                   }}
-                  className={`rounded-lg border px-2.5 py-1.5 text-left font-mono text-[10px] backdrop-blur ${
-                    activeBand === idx
-                      ? 'bg-card/95 text-foreground font-semibold'
-                      : 'border-line bg-card/75 text-muted-foreground hover:text-foreground'
-                  }`}
-                  style={{ borderLeftWidth: 3, borderLeftColor: col }}
+                  className="rounded-lg border px-2.5 py-1.5 text-left font-mono text-[10px] backdrop-blur"
+                  style={{
+                    borderColor: activeBand === idx ? col : 'var(--g-line)',
+                    borderLeftWidth: 3,
+                    borderLeftColor: col,
+                    background: isLight ? 'rgba(255,255,255,0.88)' : 'rgba(13,18,16,0.82)',
+                    color: 'var(--g-ink)',
+                  }}
                 >
-                  <div>{label}</div>
-                  <div className="opacity-75">{bandCounts[idx]} nós</div>
+                  <div className="font-semibold">{label}</div>
+                  <div style={{ color: 'var(--g-ink-muted)' }}>{bandCounts[idx]} nós</div>
                 </button>
               ))}
             </div>
@@ -749,7 +751,7 @@ export default function TemporalCone3D({
               <button
                 type="button"
                 onClick={() => apiRef.current?.zoomBy(-2.2)}
-                className="grid h-7 w-7 place-items-center rounded-md border border-line bg-card/85 font-mono text-sm text-foreground"
+                className="bg-graph-btn grid h-7 w-7 place-items-center p-0 font-mono text-sm"
                 title="Aproximar"
               >
                 +
@@ -757,7 +759,7 @@ export default function TemporalCone3D({
               <button
                 type="button"
                 onClick={() => apiRef.current?.zoomBy(2.2)}
-                className="grid h-7 w-7 place-items-center rounded-md border border-line bg-card/85 font-mono text-sm text-foreground"
+                className="bg-graph-btn grid h-7 w-7 place-items-center p-0 font-mono text-sm"
                 title="Afastar"
               >
                 −
@@ -771,7 +773,7 @@ export default function TemporalCone3D({
                   setTimeDepth(100);
                   apiRef.current?.reset();
                 }}
-                className="grid h-7 w-7 place-items-center rounded-md border border-line bg-card/85 font-mono text-sm text-foreground"
+                className="bg-graph-btn grid h-7 w-7 place-items-center p-0 font-mono text-sm"
                 title="Resetar vista"
               >
                 ⌖
@@ -780,12 +782,13 @@ export default function TemporalCone3D({
 
             <div
               ref={tooltipRef}
-              className="pointer-events-none absolute z-30 hidden max-w-[260px] rounded-lg border border-accent/50 bg-[#0b100e]/95 px-2.5 py-2 text-[11px] text-[#eef5f1] shadow-lg"
+              className="pointer-events-none absolute z-30 hidden max-w-[260px] rounded-lg border px-2.5 py-2 text-[11px] shadow-lg"
+              style={{ background: '#0f1512', borderColor: 'var(--g-moss)', color: '#eef2ef' }}
             />
           </div>
 
-          <div className="flex items-center gap-3 border-t border-line bg-card px-3.5 py-2">
-            <span className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">Corte temporal</span>
+          <div className="flex items-center gap-3 border-t border-line px-3.5 py-2" style={{ background: 'var(--g-paper)' }}>
+            <span className="bg-graph-kicker">Corte temporal</span>
             <input
               type="range"
               min={15}
@@ -796,41 +799,38 @@ export default function TemporalCone3D({
                 setTimeDepth(v);
                 apiRef.current?.setDepth(v);
               }}
-              className="flex-1 accent-[var(--accent)]"
+              className="flex-1"
+              style={{ accentColor: 'var(--g-moss)' }}
             />
-            <span className="rounded-full border border-line px-2 py-0.5 font-mono text-[10px] text-muted-foreground">
+            <span className="bg-graph-pill">
               {timeDepth >= 99 ? 'Todos os tempos' : `Profundidade ${timeDepth}%`}
             </span>
           </div>
         </div>
 
         {/* Right Inspector */}
-        <aside className="flex max-h-[600px] flex-col gap-3 overflow-y-auto rounded-xl border border-line bg-card p-3.5">
+        <aside className="bg-graph-inspector">
           {selectedItem ? (
             <>
-              <div className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+              <div className="bg-graph-kicker">
                 {selectedItem.category} · {selectedItem.stratum}
               </div>
-              <h3 className="font-serif text-base font-medium leading-snug text-foreground">
-                {selectedItem.title}
-              </h3>
+              <h3 className="bg-graph-title">{selectedItem.title}</h3>
               <div className="flex flex-wrap gap-1.5">
-                <span className="rounded-full bg-accent/15 px-2 py-0.5 font-mono text-[10px] text-accent">
-                  {selectedItem.projectName}
-                </span>
-                <span className="rounded-full border border-line px-2 py-0.5 font-mono text-[10px] text-muted-foreground">
+                <span className="bg-graph-badge bg-graph-badge-moss">{selectedItem.projectName}</span>
+                <span className={`bg-graph-badge ${selectedItem.revised ? 'bg-graph-badge-terracotta' : 'bg-graph-badge-neutral'}`}>
                   {selectedItem.revised ? 'Revisão de rumo' : selectedItem.type}
                 </span>
-                <span className="rounded-full border border-line px-2 py-0.5 font-mono text-[10px] text-muted-foreground">
-                  {fmtDate(selectedItem.at)}
-                </span>
+                <span className="bg-graph-badge bg-graph-badge-neutral">{fmtDate(selectedItem.at)}</span>
               </div>
-              <p className="text-xs leading-relaxed text-muted-foreground">{selectedItem.detail}</p>
+              <p className="text-xs leading-relaxed" style={{ color: 'var(--g-ink-muted)' }}>
+                {selectedItem.detail}
+              </p>
               <div className="flex flex-wrap gap-1.5">
                 {selectedItem.factId && (
                   <button
                     type="button"
-                    className="rounded-md bg-accent px-2.5 py-1 text-xs font-medium text-white"
+                    className="bg-graph-btn bg-graph-btn-sm bg-graph-btn-primary"
                     onClick={() => onInspectDecision(selectedItem.projectId, selectedItem.factId!)}
                   >
                     Ver anatomia →
@@ -838,14 +838,14 @@ export default function TemporalCone3D({
                 )}
                 <button
                   type="button"
-                  className="rounded-md border border-line px-2.5 py-1 text-xs text-foreground hover:bg-secondary"
+                  className="bg-graph-btn bg-graph-btn-sm"
                   onClick={() => onExploreProject(selectedItem.projectId)}
                 >
                   Explorar projeto
                 </button>
                 <button
                   type="button"
-                  className="rounded-md border border-line px-2.5 py-1 text-xs text-foreground hover:bg-secondary"
+                  className="bg-graph-btn bg-graph-btn-sm"
                   onClick={() => onOpenProject(selectedItem.projectId)}
                 >
                   Abrir ficha
@@ -853,7 +853,7 @@ export default function TemporalCone3D({
                 {selectedItem.session && onOpenSession && (
                   <button
                     type="button"
-                    className="rounded-md border border-line px-2.5 py-1 text-xs text-foreground hover:bg-secondary"
+                    className="bg-graph-btn bg-graph-btn-sm"
                     onClick={() => onOpenSession(selectedItem.session!)}
                   >
                     Abrir sessão ↗
@@ -862,26 +862,22 @@ export default function TemporalCone3D({
               </div>
             </>
           ) : (
-            <p className="text-xs text-muted-foreground">Nenhum registro neste recorte.</p>
+            <p className="text-xs" style={{ color: 'var(--g-ink-muted)' }}>
+              Nenhum registro neste recorte.
+            </p>
           )}
 
-          <div className="mt-1 font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
-            Linha do tempo ({scopedItems.length} nós)
-          </div>
+          <div className="bg-graph-kicker mt-1">Linha do tempo ({scopedItems.length} nós)</div>
           <div className="flex flex-col gap-1.5">
             {scopedItems.slice(0, 10).map((it) => (
               <button
                 key={it.id}
                 type="button"
                 onClick={() => setSelectedId(it.id)}
-                className={`rounded-lg border p-2 text-left transition ${
-                  selectedItem?.id === it.id
-                    ? 'border-accent bg-accent/10'
-                    : 'border-line bg-background/60 hover:border-foreground/20'
-                }`}
+                className={`bg-graph-mini-card ${selectedItem?.id === it.id ? 'selected' : ''}`}
               >
-                <div className="text-xs font-medium text-foreground">{trunc(it.title, 62)}</div>
-                <div className="mt-0.5 flex justify-between font-mono text-[10px] text-muted-foreground">
+                <div className="text-xs font-medium">{trunc(it.title, 62)}</div>
+                <div className="mt-0.5 flex justify-between font-mono text-[10px]" style={{ color: 'var(--g-ink-muted)' }}>
                   <span>{trunc(it.projectName, 18)}</span>
                   <span>{fmtDate(it.at)}</span>
                 </div>

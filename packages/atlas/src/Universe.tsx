@@ -54,14 +54,14 @@ export type UniverseProps = {
 };
 
 const KIND_COLOR: Record<string, string> = {
-  event: 'var(--accent)',
-  decision: 'var(--accent)',
-  fact: 'var(--accent)',
-  session: '#6aa7ce',
-  task: '#e4ac4e',
-  concept: '#ae96e6',
-  peer: '#75c9a8',
-  revised: '#df8260',
+  event: 'var(--g-moss)',
+  decision: 'var(--g-moss)',
+  fact: 'var(--g-moss)',
+  session: 'var(--g-blue)',
+  task: 'var(--g-amber)',
+  concept: 'var(--g-violet)',
+  peer: 'var(--g-moss-text)',
+  revised: 'var(--g-terracotta)',
 };
 
 export function Universe({
@@ -780,12 +780,12 @@ export function Universe({
   // RENDER
   // =========================================================================
   return (
-    <div className="flex flex-1 flex-col gap-3">
+    <div className="bg-graph-root">
       {/* Unified Command & Mode Bar */}
-      <div className="flex flex-col gap-2 rounded-xl border border-line bg-card p-3">
-        <div className="flex flex-wrap items-center gap-2.5">
-          <div className="relative flex min-w-[260px] flex-1 items-center">
-            <Search className="pointer-events-none absolute left-3 h-3.5 w-3.5 text-accent" />
+      <div className="bg-graph-toolbar">
+        <div className="bg-graph-toolbar-row">
+          <div className="bg-graph-ask-wrap">
+            <Search className="pointer-events-none absolute left-2.5 h-3.5 w-3.5" style={{ color: 'var(--g-moss-text)' }} />
             <input
               type="text"
               value={askQuery}
@@ -794,7 +794,7 @@ export function Universe({
                 setAskSelectedId(null);
               }}
               placeholder="Pergunte ao Graphiti ou procure um projeto, tema ou decisão…"
-              className="w-full rounded-lg border border-line bg-background py-1.5 pl-8 pr-8 text-xs text-foreground outline-none focus:border-accent"
+              className="bg-graph-ask-input"
             />
             {hasAsk && (
               <button
@@ -803,7 +803,8 @@ export function Universe({
                   setAskQuery('');
                   setAskSelectedId(null);
                 }}
-                className="absolute right-2 rounded-full p-0.5 text-muted-foreground hover:bg-secondary hover:text-foreground"
+                className="absolute right-2 rounded-full p-0.5 hover:opacity-80"
+                style={{ color: 'var(--g-ink-muted)' }}
                 title="Limpar pergunta"
               >
                 <X className="h-3.5 w-3.5" />
@@ -811,7 +812,7 @@ export function Universe({
             )}
           </div>
 
-          <div className="inline-flex rounded-lg border border-line bg-background p-0.5">
+          <div className="bg-graph-seg">
             {(
               [
                 ['explore', 'Explorar'],
@@ -827,11 +828,7 @@ export function Universe({
                   setAskQuery('');
                   setMode(id);
                 }}
-                className={`rounded-md px-2.5 py-1 text-xs transition ${
-                  !hasAsk && mode === id
-                    ? 'bg-accent text-white font-medium'
-                    : 'text-muted-foreground hover:text-foreground'
-                }`}
+                className={`bg-graph-seg-btn ${!hasAsk && mode === id ? 'active-primary' : ''}`}
               >
                 {label}
               </button>
@@ -842,17 +839,17 @@ export function Universe({
             ref={healthTrigger}
             type="button"
             onClick={() => setHealthOpen((v) => !v)}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-background px-2.5 py-1.5 text-xs text-muted-foreground hover:text-foreground"
+            className="bg-graph-btn"
             title="Saúde e sincronização do Graphiti"
           >
-            {loading ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" /> : <Activity className="h-3.5 w-3.5 text-accent" />}
+            {loading ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" /> : <Activity className="h-3.5 w-3.5" style={{ color: 'var(--g-moss-text)' }} />}
             <span>Saúde</span>
           </button>
 
           <button
             type="button"
             onClick={() => reload((v) => v + 1)}
-            className="rounded-lg border border-line bg-background p-1.5 text-muted-foreground hover:text-foreground"
+            className="bg-graph-btn px-2"
             title="Atualizar grafo"
           >
             <RefreshCw className="h-3.5 w-3.5" />
@@ -861,9 +858,7 @@ export function Universe({
 
         {/* Quick prompts */}
         <div className="flex flex-wrap items-center gap-1.5">
-          <span className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
-            Perguntas rápidas
-          </span>
+          <span className="bg-graph-kicker mr-1">Perguntas rápidas</span>
           {quickPrompts.map((qText) => (
             <button
               key={qText}
@@ -872,11 +867,7 @@ export function Universe({
                 setAskQuery(qText);
                 setAskSelectedId(null);
               }}
-              className={`rounded-full border px-2.5 py-0.5 text-[11px] transition ${
-                askQuery === qText
-                  ? 'border-accent bg-accent/15 text-foreground'
-                  : 'border-line bg-background text-muted-foreground hover:border-accent/50 hover:text-foreground'
-              }`}
+              className={`bg-graph-chip ${askQuery === qText ? 'active' : ''}`}
             >
               {qText}
             </button>
@@ -905,21 +896,21 @@ export function Universe({
       {hasAsk && askData && (
         <div className="flex flex-col gap-3">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="rounded-full border border-line bg-card px-2.5 py-1 font-mono text-[11px] text-muted-foreground">
+            <span className="bg-graph-pill">
               {askData.evidence.length} evidências em {askData.litIds.size} projeto(s)
             </span>
-            <div className="inline-flex rounded-lg border border-line bg-card p-0.5">
+            <div className="bg-graph-seg">
               <button
                 type="button"
                 onClick={() => setAskOnlyLit(false)}
-                className={`rounded-md px-2.5 py-1 text-xs ${!askOnlyLit ? 'bg-secondary text-foreground font-medium' : 'text-muted-foreground'}`}
+                className={`bg-graph-seg-btn ${!askOnlyLit ? 'active' : ''}`}
               >
                 Com contexto
               </button>
               <button
                 type="button"
                 onClick={() => setAskOnlyLit(true)}
-                className={`rounded-md px-2.5 py-1 text-xs ${askOnlyLit ? 'bg-secondary text-foreground font-medium' : 'text-muted-foreground'}`}
+                className={`bg-graph-seg-btn ${askOnlyLit ? 'active' : ''}`}
               >
                 Só evidências
               </button>
@@ -927,14 +918,14 @@ export function Universe({
             <button
               type="button"
               onClick={() => setAskQuery('')}
-              className="ml-auto inline-flex items-center gap-1 rounded-lg border border-line bg-card px-2.5 py-1 text-xs text-foreground hover:bg-secondary"
+              className="ml-auto bg-graph-btn bg-graph-btn-sm"
             >
               <ArrowLeft className="h-3.5 w-3.5" /> Voltar
             </button>
           </div>
 
-          <div className="grid grid-cols-1 gap-3 lg:grid-cols-[minmax(0,1fr)_350px]">
-            <div className="overflow-hidden rounded-xl border border-line bg-card">
+          <div className="bg-graph-split">
+            <div className="bg-graph-stage">
               {(() => {
                 const W = 880;
                 const H = 540;
@@ -984,12 +975,12 @@ export function Universe({
                   <svg viewBox={`0 0 ${W} ${H}`} className="block h-[540px] w-full select-none">
                     <defs>
                       {evPlaced.map((ev, idx) => {
-                        const col = ev.revised ? '#df8260' : ev.kind.startsWith('sessão') ? '#6aa7ce' : 'var(--accent)';
+                        const col = ev.revised ? 'var(--g-terracotta)' : ev.kind.startsWith('sessão') ? 'var(--g-blue)' : 'var(--g-moss)';
                         const isSel = selEv?.id === ev.id;
                         const op = isSel ? 0.95 : 0.56;
                         return (
                           <linearGradient key={ev.id} id={`ask-g-${idx}`} gradientUnits="userSpaceOnUse" x1={ev.px} y1={ev.py} x2={ev.x} y2={ev.y}>
-                            <stop offset="0%" stopColor="var(--accent)" stopOpacity={op * 0.9} />
+                            <stop offset="0%" stopColor="var(--g-moss)" stopOpacity={op * 0.9} />
                             <stop offset="100%" stopColor={col} stopOpacity={op} />
                           </linearGradient>
                         );
@@ -998,7 +989,7 @@ export function Universe({
 
                     {evPlaced.map((ev, idx) => {
                       const isSel = selEv?.id === ev.id;
-                      const col = ev.revised ? '#df8260' : ev.kind.startsWith('sessão') ? '#6aa7ce' : 'var(--accent)';
+                      const col = ev.revised ? 'var(--g-terracotta)' : ev.kind.startsWith('sessão') ? 'var(--g-blue)' : 'var(--g-moss)';
                       const b = buildBezierPath(ev.px, ev.py, ev.x, ev.y, 18, 11, idx % 2 === 0 ? 0.16 : -0.16);
                       return (
                         <g key={`e-${ev.id}`}>
@@ -1026,7 +1017,7 @@ export function Universe({
 
                     {evPlaced.map((ev) => {
                       const isSel = selEv?.id === ev.id;
-                      const col = ev.revised ? '#df8260' : ev.kind.startsWith('sessão') ? '#6aa7ce' : 'var(--accent)';
+                      const col = ev.revised ? 'var(--g-terracotta)' : ev.kind.startsWith('sessão') ? 'var(--g-blue)' : 'var(--g-moss)';
                       return (
                         <g key={ev.id} className="cursor-pointer" onClick={() => setAskSelectedId(ev.id)}>
                           {isSel && <circle cx={ev.x} cy={ev.y} r={16} fill={col} fillOpacity={0.2} stroke={col} strokeWidth={1.5} />}
@@ -1040,8 +1031,8 @@ export function Universe({
 
                     {pPlaced.filter((p) => p.lit).map((p) => (
                       <g key={p.id} className="cursor-pointer" onClick={() => jumpToExplore(p.id)}>
-                        <circle cx={p.x} cy={p.y} r={24} fill="var(--accent)" fillOpacity={0.12} />
-                        <circle cx={p.x} cy={p.y} r={16.5} fill="var(--card)" stroke="var(--accent)" strokeWidth={2.2} />
+                        <circle cx={p.x} cy={p.y} r={24} fill="var(--g-moss)" fillOpacity={0.12} />
+                        <circle cx={p.x} cy={p.y} r={16.5} fill="var(--card)" stroke="var(--g-moss)" strokeWidth={2.2} />
                         <text x={p.x} y={p.y + 29} fontSize={11.5} fontWeight={600} textAnchor="middle" fill="currentColor" style={{ fontFamily: 'var(--font-serif)' }}>
                           {trunc(p.name.replace(/ · .*$/, ''), 20)}
                         </text>
@@ -1052,8 +1043,8 @@ export function Universe({
               })()}
             </div>
 
-            <aside className="flex max-h-[560px] flex-col gap-3 overflow-y-auto rounded-xl border border-line bg-card p-3.5">
-              <div className="rounded-lg border border-accent/30 border-l-2 border-l-accent bg-background/60 p-2.5 text-xs leading-relaxed">
+            <aside className="bg-graph-inspector">
+              <div className="bg-graph-synthesis">
                 Encontrei <strong>{askData.evidence.length} evidências</strong> em{' '}
                 <strong>{askData.litIds.size} projeto(s)</strong>.{' '}
                 {askData.topEv.slice(0, 5).map((ev) => (
@@ -1061,7 +1052,7 @@ export function Universe({
                     key={ev.id}
                     type="button"
                     onClick={() => setAskSelectedId(ev.id)}
-                    className="mx-0.5 rounded bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px] text-amber-400"
+                    className="bg-graph-cite"
                   >
                     [{ev.num}] {trunc(ev.projectName, 10)}
                   </button>
@@ -1078,7 +1069,7 @@ export function Universe({
                     </div>
                     <h3 className="font-serif text-base font-medium text-foreground">{selEv.title}</h3>
                     <div className="flex flex-wrap gap-1.5">
-                      <span className="rounded-full bg-accent/15 px-2 py-0.5 font-mono text-[10px] text-accent">
+                      <span className="bg-graph-badge bg-graph-badge-moss">
                         {selEv.kind}
                       </span>
                       <span className="rounded-full border border-line px-2 py-0.5 font-mono text-[10px] text-muted-foreground">
@@ -1091,7 +1082,7 @@ export function Universe({
                         <button
                           type="button"
                           onClick={() => jumpToDecision(selEv.projectId, selEv.factId)}
-                          className="rounded-md bg-accent px-2.5 py-1 text-xs font-medium text-white"
+                          className="bg-graph-btn bg-graph-btn-sm bg-graph-btn-primary"
                         >
                           Ver anatomia causal →
                         </button>
@@ -1099,7 +1090,7 @@ export function Universe({
                       <button
                         type="button"
                         onClick={() => jumpToExplore(selEv.projectId)}
-                        className="rounded-md border border-line px-2.5 py-1 text-xs text-foreground hover:bg-secondary"
+                        className="bg-graph-btn bg-graph-btn-sm"
                       >
                         Explorar projeto
                       </button>
@@ -1107,9 +1098,9 @@ export function Universe({
                         <button
                           type="button"
                           onClick={() => onOpenChat(selEv.projectId)}
-                          className="inline-flex items-center gap-1 rounded-md border border-line px-2.5 py-1 text-xs text-foreground hover:bg-secondary"
+                          className="inline-flex items-center gap-1 bg-graph-btn bg-graph-btn-sm"
                         >
-                          <Sparkles className="h-3 w-3 text-accent" /> Aprofundar com Hermes
+                          <Sparkles className="h-3 w-3 text-[var(--g-moss-text)]" /> Aprofundar com Hermes
                         </button>
                       )}
                     </div>
@@ -1123,11 +1114,7 @@ export function Universe({
                     key={ev.id}
                     type="button"
                     onClick={() => setAskSelectedId(ev.id)}
-                    className={`rounded-lg border p-2 text-left ${
-                      (askSelectedId || askData.topEv[0]?.id) === ev.id
-                        ? 'border-accent bg-accent/10'
-                        : 'border-line bg-background/50 hover:border-foreground/20'
-                    }`}
+                    className={`bg-graph-mini-card ${(askSelectedId || askData.topEv[0]?.id) === ev.id ? 'selected' : ''}`}
                   >
                     <div className="text-xs font-medium text-foreground">
                       [{ev.num}] {trunc(ev.title, 62)}
@@ -1154,12 +1141,12 @@ export function Universe({
               <button
                 type="button"
                 onClick={() => setExpandedCategory(null)}
-                className="inline-flex items-center gap-1 rounded-lg border border-line bg-card px-2.5 py-1 text-xs text-foreground hover:bg-secondary"
+                className="bg-graph-btn bg-graph-btn-sm"
               >
                 <ArrowLeft className="h-3.5 w-3.5" /> Todas as categorias
               </button>
             )}
-            <div className="inline-flex rounded-lg border border-line bg-card p-0.5">
+            <div className="bg-graph-seg">
               {(
                 [
                   ['14d', 'Ativos 14d'],
@@ -1174,9 +1161,7 @@ export function Universe({
                     setExploreWindow(w);
                     setExpandedCategory(null);
                   }}
-                  className={`rounded-md px-2.5 py-1 text-xs ${
-                    exploreWindow === w ? 'bg-secondary text-foreground font-medium' : 'text-muted-foreground hover:text-foreground'
-                  }`}
+                  className={`bg-graph-seg-btn ${exploreWindow === w ? 'active' : ''}`}
                 >
                   {label}
                 </button>
@@ -1184,7 +1169,7 @@ export function Universe({
             </div>
 
             {exploreL0Data.kind === 'projects' && (
-              <div className="inline-flex rounded-lg border border-line bg-card p-0.5">
+              <div className="bg-graph-seg">
                 {(
                   [
                     ['type', 'Atividade'],
@@ -1196,9 +1181,7 @@ export function Universe({
                     key={l}
                     type="button"
                     onClick={() => setExploreLens(l)}
-                    className={`rounded-md px-2.5 py-1 text-xs ${
-                      exploreLens === l ? 'bg-secondary text-foreground font-medium' : 'text-muted-foreground hover:text-foreground'
-                    }`}
+                    className={`bg-graph-seg-btn ${exploreLens === l ? 'active' : ''}`}
                   >
                     {label}
                   </button>
@@ -1214,11 +1197,11 @@ export function Universe({
                   key={cat.name}
                   type="button"
                   onClick={() => setExpandedCategory(cat.name)}
-                  className="flex flex-col gap-2 rounded-xl border border-line bg-card p-4 text-left transition hover:border-accent"
+                  className="flex flex-col gap-2 rounded-xl border border-line bg-card p-4 text-left transition hover:border-[var(--g-moss)]"
                 >
                   <div className="flex items-baseline justify-between gap-2">
                     <span className="font-serif text-base font-medium text-foreground">{cat.name}</span>
-                    <span className="rounded-full bg-accent/15 px-2 py-0.5 font-mono text-[10px] text-accent">
+                    <span className="bg-graph-badge bg-graph-badge-moss">
                       {cat.projects.length} projetos
                     </span>
                   </div>
@@ -1236,8 +1219,8 @@ export function Universe({
               ))}
             </div>
           ) : (
-            <div className="grid grid-cols-1 gap-3 lg:grid-cols-[minmax(0,1fr)_340px]">
-              <div className="overflow-hidden rounded-xl border border-line bg-card">
+            <div className="bg-graph-split">
+              <div className="bg-graph-stage">
                 <svg
                   viewBox="0 0 880 550"
                   className="block h-[550px] w-full select-none"
@@ -1249,8 +1232,8 @@ export function Universe({
                       const op = exploreHoverId ? (lit ? 0.72 : 0.03) : 0.11;
                       return (
                         <linearGradient key={`${e.a}-${e.b}`} id={`l0g-${idx}`} gradientUnits="userSpaceOnUse" x1={e.source.x} y1={e.source.y} x2={e.target.x} y2={e.target.y}>
-                          <stop offset="0%" stopColor={lit ? 'var(--accent)' : 'currentColor'} stopOpacity={op} />
-                          <stop offset="100%" stopColor={lit ? '#ae96e6' : 'currentColor'} stopOpacity={op} />
+                          <stop offset="0%" stopColor={lit ? 'var(--g-moss)' : 'currentColor'} stopOpacity={op} />
+                          <stop offset="100%" stopColor={lit ? 'var(--g-violet)' : 'currentColor'} stopOpacity={op} />
                         </linearGradient>
                       );
                     })}
@@ -1288,12 +1271,12 @@ export function Universe({
                     const op = (isNeigh ? 1 : 0.22) * lensDim;
                     const accent =
                       exploreLens === 'harness'
-                        ? HARNESS_COLOR[p.domHarness] || 'var(--accent)'
+                        ? HARNESS_COLOR[p.domHarness] || 'var(--g-moss)'
                         : exploreLens === 'tension'
                           ? p.revCount > 0
-                            ? '#df8260'
+                            ? 'var(--g-terracotta)'
                             : 'var(--muted-foreground)'
-                          : 'var(--accent)';
+                          : 'var(--g-moss)';
                     const sub =
                       exploreLens === 'tension' && p.revCount > 0
                         ? `${p.revCount} revisões`
@@ -1309,7 +1292,7 @@ export function Universe({
                       >
                         <circle cx={p.x} cy={p.y} r={p.r + (isHov ? 14 : 9)} fill={accent} fillOpacity={isHov ? 0.22 : 0.09} />
                         {p.revCount > 0 && (
-                          <circle cx={p.x} cy={p.y} r={p.r + 4.5} fill="none" stroke="#df8260" strokeOpacity={isHov ? 0.9 : 0.52} strokeWidth={1.2} />
+                          <circle cx={p.x} cy={p.y} r={p.r + 4.5} fill="none" stroke="var(--g-terracotta)" strokeOpacity={isHov ? 0.9 : 0.52} strokeWidth={1.2} />
                         )}
                         <circle cx={p.x} cy={p.y} r={p.r} fill={isHov ? accent : 'currentColor'} stroke="var(--card)" strokeWidth={2} />
                         <text
@@ -1332,7 +1315,7 @@ export function Universe({
                 </svg>
               </div>
 
-              <aside className="flex max-h-[560px] flex-col gap-3 overflow-y-auto rounded-xl border border-line bg-card p-3.5">
+              <aside className="bg-graph-inspector">
                 {(() => {
                   const preview =
                     exploreL0Data.pNodes.find((p) => p.id === (exploreHoverId || exploreProjectId)) ||
@@ -1344,7 +1327,7 @@ export function Universe({
                         Panorama · Prévia
                       </div>
                       <h3 className="font-serif text-base font-medium text-foreground">{preview.name}</h3>
-                      <div className="rounded-lg border border-accent/30 border-l-2 border-l-accent bg-background/60 p-2.5 text-xs leading-relaxed">
+                      <div className="bg-graph-synthesis">
                         <strong>{preview.factsVis.length} fatos</strong> e <strong>{preview.sessVis.length} sessões</strong>
                         {preview.revCount > 0 ? `, com ${preview.revCount} revisões de rumo` : ''}.
                       </div>
@@ -1352,14 +1335,14 @@ export function Universe({
                         <button
                           type="button"
                           onClick={() => jumpToExplore(preview.id)}
-                          className="rounded-md bg-accent px-2.5 py-1 text-xs font-medium text-white"
+                          className="bg-graph-btn bg-graph-btn-sm bg-graph-btn-primary"
                         >
                           Explorar no grafo →
                         </button>
                         <button
                           type="button"
                           onClick={() => open(preview.id)}
-                          className="rounded-md border border-line px-2.5 py-1 text-xs text-foreground hover:bg-secondary"
+                          className="bg-graph-btn bg-graph-btn-sm"
                         >
                           Abrir ficha
                         </button>
@@ -1367,7 +1350,7 @@ export function Universe({
                           <button
                             type="button"
                             onClick={() => onOpenChat(preview.id)}
-                            className="rounded-md border border-line px-2.5 py-1 text-xs text-foreground hover:bg-secondary"
+                            className="bg-graph-btn bg-graph-btn-sm"
                           >
                             Chat
                           </button>
@@ -1386,11 +1369,7 @@ export function Universe({
                       key={p.id}
                       type="button"
                       onClick={() => jumpToExplore(p.id)}
-                      className={`rounded-lg border p-2 text-left ${
-                        p.id === (exploreHoverId || exploreProjectId)
-                          ? 'border-accent bg-accent/10'
-                          : 'border-line bg-background/50 hover:border-foreground/20'
-                      }`}
+                      className={`bg-graph-mini-card ${p.id === (exploreHoverId || exploreProjectId) ? 'selected' : ''}`}
                     >
                       <div className="text-xs font-medium text-foreground">{p.name}</div>
                       <div className="mt-0.5 flex justify-between font-mono text-[10px] text-muted-foreground">
@@ -1420,7 +1399,7 @@ export function Universe({
                 setExploreLevel(0);
                 setExploreSelectedId(null);
               }}
-              className="inline-flex items-center gap-1 rounded-lg border border-line bg-card px-2.5 py-1 text-xs text-foreground hover:bg-secondary"
+              className="bg-graph-btn bg-graph-btn-sm"
             >
               <ArrowLeft className="h-3.5 w-3.5" /> Todos os projetos
             </button>
@@ -1431,7 +1410,7 @@ export function Universe({
                 setExploreProjectId(e.target.value);
                 setExploreSelectedId(null);
               }}
-              className="rounded-lg border border-line bg-card px-2.5 py-1 text-xs text-foreground"
+              className="bg-graph-select"
             >
               {visibleProjects.slice(0, 120).map((p) => (
                 <option key={p.id} value={p.id}>
@@ -1440,7 +1419,7 @@ export function Universe({
               ))}
             </select>
 
-            <div className="inline-flex rounded-lg border border-line bg-card p-0.5">
+            <div className="bg-graph-seg">
               {(
                 [
                   ['type', 'Por tipo'],
@@ -1452,9 +1431,7 @@ export function Universe({
                   key={l}
                   type="button"
                   onClick={() => setExploreLens(l)}
-                  className={`rounded-md px-2.5 py-1 text-xs ${
-                    exploreLens === l ? 'bg-secondary text-foreground font-medium' : 'text-muted-foreground hover:text-foreground'
-                  }`}
+                  className={`bg-graph-seg-btn ${exploreLens === l ? 'active' : ''}`}
                 >
                   {label}
                 </button>
@@ -1462,15 +1439,15 @@ export function Universe({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 gap-3 lg:grid-cols-[minmax(0,1fr)_350px]">
-            <div className="overflow-hidden rounded-xl border border-line bg-card">
+          <div className="bg-graph-split">
+            <div className="bg-graph-stage">
               {(() => {
                 const { cx, cy, pFacts, pSessions, pOutputs, pConcepts, pPeers, allNodes, project } = exploreL1Data;
                 const selected = allNodes.find((n) => n.id === exploreSelectedId) || pFacts[pFacts.length - 1] || allNodes[0] || null;
                 const nodeColor = (n: (typeof allNodes)[number]) => {
-                  if (exploreLens === 'harness') return HARNESS_COLOR[n.harness] || 'var(--accent)';
-                  if (exploreLens === 'tension') return n.revised ? '#df8260' : n.kind === 'concept' || n.kind === 'peer' ? '#ae96e6' : 'var(--muted-foreground)';
-                  return KIND_COLOR[n.kind] || 'var(--accent)';
+                  if (exploreLens === 'harness') return HARNESS_COLOR[n.harness] || 'var(--g-moss)';
+                  if (exploreLens === 'tension') return n.revised ? 'var(--g-terracotta)' : n.kind === 'concept' || n.kind === 'peer' ? 'var(--g-violet)' : 'var(--muted-foreground)';
+                  return KIND_COLOR[n.kind] || 'var(--g-moss)';
                 };
                 const r1 = [...pFacts, ...pSessions, ...pOutputs, ...pConcepts];
                 const activeB = Math.floor((exploreTimePct / 100) * 24);
@@ -1485,7 +1462,7 @@ export function Universe({
                           const op = exploreLens === 'tension' && !n.revised && n.kind !== 'concept' && !isSel ? 0.14 : isSel ? 0.92 : 0.44;
                           return (
                             <linearGradient key={n.id} id={`eg1-${idx}`} gradientUnits="userSpaceOnUse" x1={cx} y1={cy} x2={n.x} y2={n.y}>
-                              <stop offset="0%" stopColor="var(--accent)" stopOpacity={op * 0.9} />
+                              <stop offset="0%" stopColor="var(--g-moss)" stopOpacity={op * 0.9} />
                               <stop offset="100%" stopColor={col} stopOpacity={op} />
                             </linearGradient>
                           );
@@ -1539,7 +1516,7 @@ export function Universe({
                               key={`${cid}-${p.id}`}
                               d={b.d}
                               fill="none"
-                              stroke="#ae96e6"
+                              stroke="var(--g-violet)"
                               strokeOpacity={0.52}
                               strokeWidth={1.5}
                               strokeLinecap="round"
@@ -1558,7 +1535,7 @@ export function Universe({
                         return (
                           <g key={n.id} opacity={op} className="cursor-pointer" onClick={() => setExploreSelectedId(n.id)}>
                             {isSel && <circle cx={n.x} cy={n.y} r={r + 7} fill={col} fillOpacity={0.18} stroke={col} strokeWidth={1.5} />}
-                            <circle cx={n.x} cy={n.y} r={r} fill={n.kind === 'peer' ? 'var(--card)' : col} stroke={n.kind === 'peer' ? 'var(--accent)' : 'var(--card)'} strokeWidth={2} />
+                            <circle cx={n.x} cy={n.y} r={r} fill={n.kind === 'peer' ? 'var(--card)' : col} stroke={n.kind === 'peer' ? 'var(--g-moss)' : 'var(--card)'} strokeWidth={2} />
                             {showLabel && (
                               <text
                                 x={n.x + side * (r + 7)}
@@ -1577,7 +1554,7 @@ export function Universe({
                       })}
 
                       <g>
-                        <circle cx={cx} cy={cy} r={41} fill="var(--card)" stroke="var(--accent)" strokeWidth={2.4} />
+                        <circle cx={cx} cy={cy} r={41} fill="var(--card)" stroke="var(--g-moss)" strokeWidth={2.4} />
                         <text x={cx} y={cy - 3} textAnchor="middle" fontSize={12.5} fontWeight={600} fill="currentColor" style={{ fontFamily: 'var(--font-serif)' }}>
                           {trunc(project.name, 14)}
                         </text>
@@ -1587,7 +1564,7 @@ export function Universe({
                       </g>
                     </svg>
 
-                    <div className="flex flex-col gap-1.5 border-t border-line bg-card px-3.5 py-2.5">
+                    <div className="bg-graph-timebar">
                       <div className="flex h-5 items-end gap-0.5">
                         {exploreL1Data.buckets.map((b, i) => (
                           <div
@@ -1595,7 +1572,7 @@ export function Universe({
                             className="flex-1 rounded-t-sm"
                             style={{
                               height: `${Math.max(15, Math.round((b.count / exploreL1Data.maxB) * 100))}%`,
-                              backgroundColor: b.rev ? '#df8260' : 'var(--accent)',
+                              backgroundColor: b.rev ? 'var(--g-terracotta)' : 'var(--g-moss)',
                               opacity: i <= activeB ? 0.85 : 0.22,
                             }}
                           />
@@ -1611,7 +1588,7 @@ export function Universe({
                               setExplorePlaying(true);
                             }
                           }}
-                          className="rounded-md border border-line px-2 py-0.5 text-xs text-foreground hover:bg-secondary"
+                          className="bg-graph-btn bg-graph-btn-sm"
                         >
                           {explorePlaying ? '❚❚ Pausar' : '▶ Evolução'}
                         </button>
@@ -1624,7 +1601,7 @@ export function Universe({
                             setExplorePlaying(false);
                             setExploreTimePct(Number(e.target.value) || 100);
                           }}
-                          className="flex-1 accent-[var(--accent)]"
+                          className="flex-1 accent-[#315c4c]"
                         />
                         <span className="rounded-full border border-line px-2 py-0.5 font-mono text-[10px] text-muted-foreground">
                           {fmtDate(new Date(exploreL1Data.cutoffTs).toISOString())}
@@ -1636,7 +1613,7 @@ export function Universe({
               })()}
             </div>
 
-            <aside className="flex max-h-[600px] flex-col gap-3 overflow-y-auto rounded-xl border border-line bg-card p-3.5">
+            <aside className="bg-graph-inspector">
               {(() => {
                 const { project, pFacts, pSessions, pPeers, allNodes } = exploreL1Data;
                 const selected: (typeof allNodes)[number] | null =
@@ -1647,7 +1624,7 @@ export function Universe({
                 const revInProj = pFacts.filter((f) => f.revised).length;
                 return (
                   <>
-                    <div className="rounded-lg border border-accent/30 border-l-2 border-l-accent bg-background/60 p-2.5 text-xs leading-relaxed">
+                    <div className="bg-graph-synthesis">
                       <strong>{project.name}</strong>: {pFacts.length} fatos ({revInProj} revisões) e {pSessions.length} sessões.
                       {pPeers.length ? ` Conecta-se a ${pPeers.slice(0, 2).map((p) => p.title).join(' e ')}.` : ''}
                     </div>
@@ -1663,7 +1640,7 @@ export function Universe({
                             <button
                               type="button"
                               onClick={() => jumpToDecision(project.id, selected.factId)}
-                              className="rounded-md bg-accent px-2.5 py-1 text-xs font-medium text-white"
+                              className="bg-graph-btn bg-graph-btn-sm bg-graph-btn-primary"
                             >
                               Ver anatomia causal →
                             </button>
@@ -1672,7 +1649,7 @@ export function Universe({
                             <button
                               type="button"
                               onClick={() => jumpToExplore(selected.peerProjectId!)}
-                              className="rounded-md bg-accent px-2.5 py-1 text-xs font-medium text-white"
+                              className="bg-graph-btn bg-graph-btn-sm bg-graph-btn-primary"
                             >
                               Abrir {trunc(selected.title, 14)} →
                             </button>
@@ -1681,7 +1658,7 @@ export function Universe({
                             <button
                               type="button"
                               onClick={() => handleOpenSession(selected.session!)}
-                              className="rounded-md bg-accent px-2.5 py-1 text-xs font-medium text-white"
+                              className="bg-graph-btn bg-graph-btn-sm bg-graph-btn-primary"
                             >
                               Abrir sessão ↗
                             </button>
@@ -1690,7 +1667,7 @@ export function Universe({
                             <button
                               type="button"
                               onClick={() => onOpenTask(selected.taskId!)}
-                              className="rounded-md bg-accent px-2.5 py-1 text-xs font-medium text-white"
+                              className="bg-graph-btn bg-graph-btn-sm bg-graph-btn-primary"
                             >
                               Abrir tarefa
                             </button>
@@ -1698,7 +1675,7 @@ export function Universe({
                           <button
                             type="button"
                             onClick={() => open(project.id)}
-                            className="rounded-md border border-line px-2.5 py-1 text-xs text-foreground hover:bg-secondary"
+                            className="bg-graph-btn bg-graph-btn-sm"
                           >
                             Ficha do projeto
                           </button>
@@ -1706,7 +1683,7 @@ export function Universe({
                             <button
                               type="button"
                               onClick={() => onOpenChat(project.id)}
-                              className="rounded-md border border-line px-2.5 py-1 text-xs text-foreground hover:bg-secondary"
+                              className="bg-graph-btn bg-graph-btn-sm"
                             >
                               Perguntar ao Hermes
                             </button>
@@ -1715,7 +1692,7 @@ export function Universe({
                             <button
                               type="button"
                               onClick={() => onOpenMemory(project.id)}
-                              className="rounded-md border border-line px-2.5 py-1 text-xs text-foreground hover:bg-secondary"
+                              className="bg-graph-btn bg-graph-btn-sm"
                             >
                               Memória
                             </button>
@@ -1732,9 +1709,7 @@ export function Universe({
                           key={f.id}
                           type="button"
                           onClick={() => setExploreSelectedId(f.id)}
-                          className={`rounded-lg border p-2 text-left ${
-                            selected?.id === f.id ? 'border-accent bg-accent/10' : 'border-line bg-background/50'
-                          }`}
+                          className={`bg-graph-mini-card ${selected?.id === f.id ? 'selected' : ''}`}
                         >
                           <div className="text-xs font-medium text-foreground">{trunc(f.title, 62)}</div>
                           <div className="mt-0.5 flex justify-between font-mono text-[10px] text-muted-foreground">
@@ -1761,7 +1736,7 @@ export function Universe({
             <select
               value={conceptFocus}
               onChange={(e) => setConceptFocus(e.target.value)}
-              className="rounded-lg border border-line bg-card px-2.5 py-1 text-xs text-foreground"
+              className="bg-graph-select"
             >
               <option value="all">Todos os {conceptsLayout.cNodes.length} temas transversais</option>
               {conceptsLayout.cNodes.map((c) => (
@@ -1779,12 +1754,12 @@ export function Universe({
               max={5}
               value={conceptMinWeight}
               onChange={(e) => setConceptMinWeight(Number(e.target.value) || 1)}
-              className="w-28 accent-[var(--accent)]"
+              className="w-28 accent-[#315c4c]"
             />
           </div>
 
-          <div className="grid grid-cols-1 gap-3 lg:grid-cols-[minmax(0,1fr)_340px]">
-            <div className="overflow-hidden rounded-xl border border-line bg-card">
+          <div className="bg-graph-split">
+            <div className="bg-graph-stage">
               {(() => {
                 const { W, H, cNodes, pNodes, edges } = conceptsLayout;
                 const activeC = conceptFocus === 'all' ? null : cNodes.find((c) => c.id === conceptFocus);
@@ -1796,8 +1771,8 @@ export function Universe({
                         const hi = !activeC || activeC.id === e.source.id || (sel && (sel.id === e.source.id || sel.id === e.target.id));
                         return (
                           <linearGradient key={`${e.source.id}-${e.target.id}`} id={`ccg-${idx}`} gradientUnits="userSpaceOnUse" x1={e.source.x} y1={e.source.y} x2={e.target.x} y2={e.target.y}>
-                            <stop offset="0%" stopColor="#ae96e6" stopOpacity={hi ? 0.72 : 0.08} />
-                            <stop offset="100%" stopColor="var(--accent)" stopOpacity={hi ? 0.72 : 0.08} />
+                            <stop offset="0%" stopColor="var(--g-violet)" stopOpacity={hi ? 0.72 : 0.08} />
+                            <stop offset="100%" stopColor="var(--g-moss)" stopOpacity={hi ? 0.72 : 0.08} />
                           </linearGradient>
                         );
                       })}
@@ -1813,9 +1788,9 @@ export function Universe({
                           cx={cn.x}
                           cy={cn.y}
                           r={rad}
-                          fill="#ae96e6"
+                          fill="var(--g-violet)"
                           fillOpacity={vis ? 0.055 : 0.01}
-                          stroke="#ae96e6"
+                          stroke="var(--g-violet)"
                           strokeOpacity={vis ? 0.22 : 0.04}
                           strokeDasharray="4 6"
                         />
@@ -1841,7 +1816,7 @@ export function Universe({
                       const isSel = sel?.type === 'project' && sel.id === pn.id;
                       return (
                         <g key={pn.id} opacity={vis ? 1 : 0.16} className="cursor-pointer" onClick={() => setConceptSelected({ type: 'project', id: pn.id })}>
-                          <circle cx={pn.x} cy={pn.y} r={7 + Math.min(5, pn.linkedCount * 1.4)} fill="var(--card)" stroke={isSel ? '#e4ac4e' : 'var(--accent)'} strokeWidth={2} />
+                          <circle cx={pn.x} cy={pn.y} r={7 + Math.min(5, pn.linkedCount * 1.4)} fill="var(--card)" stroke={isSel ? 'var(--g-amber)' : 'var(--g-moss)'} strokeWidth={2} />
                           <text x={pn.x} y={pn.y + 20} fontSize={10.5} textAnchor="middle" fill="currentColor" style={{ paintOrder: 'stroke', stroke: 'var(--card)', strokeWidth: 3.5 }}>
                             {trunc(pn.data.name.replace(/ · .*$/, ''), 20)}
                           </text>
@@ -1854,7 +1829,7 @@ export function Universe({
                       const isSel = sel?.type === 'concept' && sel.id === cn.id;
                       return (
                         <g key={cn.id} opacity={vis ? 1 : 0.18} className="cursor-pointer" onClick={() => setConceptSelected({ type: 'concept', id: cn.id })}>
-                          <circle cx={cn.x} cy={cn.y} r={cn.r} fill="var(--card)" stroke={isSel ? '#e4ac4e' : '#ae96e6'} strokeWidth={isSel ? 2.6 : 2} />
+                          <circle cx={cn.x} cy={cn.y} r={cn.r} fill="var(--card)" stroke={isSel ? 'var(--g-amber)' : 'var(--g-violet)'} strokeWidth={isSel ? 2.6 : 2} />
                           <text x={cn.x} y={cn.y + 3.5} fontSize={10} fontWeight={600} textAnchor="middle" fill="var(--muted-foreground)" style={{ fontFamily: 'var(--font-mono)' }}>
                             {cn.data.totalStrength}×
                           </text>
@@ -1869,7 +1844,7 @@ export function Universe({
               })()}
             </div>
 
-            <aside className="flex max-h-[560px] flex-col gap-3 overflow-y-auto rounded-xl border border-line bg-card p-3.5">
+            <aside className="bg-graph-inspector">
               {(() => {
                 const sel = conceptSelected || (conceptsLayout.cNodes[0] ? { type: 'concept' as const, id: conceptsLayout.cNodes[0].id } : null);
                 const selC = sel?.type === 'concept' ? conceptsLayout.cNodes.find((c) => c.id === sel.id) : null;
@@ -1887,9 +1862,9 @@ export function Universe({
                               key={cp.projectId}
                               type="button"
                               onClick={() => jumpToExplore(cp.projectId)}
-                              className="rounded-lg border border-line bg-background/50 p-2 text-left hover:border-accent"
+                              className="bg-graph-mini-card"
                             >
-                              <div className="flex justify-between font-mono text-[10px] text-accent">
+                              <div className="flex justify-between font-mono text-[10px] text-[var(--g-moss-text)]">
                                 <span>{cp.projectName}</span>
                                 <span>{cp.strength}×</span>
                               </div>
@@ -1909,10 +1884,10 @@ export function Universe({
                       <div className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">Projeto</div>
                       <h3 className="font-serif text-base font-medium text-foreground">{selP.data.name}</h3>
                       <div className="flex gap-1.5">
-                        <button type="button" onClick={() => jumpToExplore(selP.id)} className="rounded-md bg-accent px-2.5 py-1 text-xs font-medium text-white">
+                        <button type="button" onClick={() => jumpToExplore(selP.id)} className="bg-graph-btn bg-graph-btn-sm bg-graph-btn-primary">
                           Explorar no grafo →
                         </button>
-                        <button type="button" onClick={() => open(selP.id)} className="rounded-md border border-line px-2.5 py-1 text-xs text-foreground">
+                        <button type="button" onClick={() => open(selP.id)} className="bg-graph-btn bg-graph-btn-sm">
                           Abrir ficha
                         </button>
                       </div>
@@ -1970,7 +1945,7 @@ export function Universe({
         const rCardH = Math.min(72, Math.floor((BH - 62) / rCount) - 10);
         const rGap = 10;
         const rStartY = Math.round((BH - (rCount * rCardH + (rCount - 1) * rGap)) / 2) + 12;
-        const coreCol = activeFact?.revised ? '#df8260' : 'var(--accent)';
+        const coreCol = activeFact?.revised ? 'var(--g-terracotta)' : 'var(--g-moss)';
 
         const ripples = projectBridges
           .filter((b) => b.a === project.id || b.b === project.id)
@@ -1991,7 +1966,7 @@ export function Universe({
                   setDecisionProjectId(e.target.value);
                   setDecisionFactId(null);
                 }}
-                className="rounded-lg border border-line bg-card px-2.5 py-1 text-xs text-foreground"
+                className="bg-graph-select"
               >
                 {visibleProjects.slice(0, 120).map((p) => (
                   <option key={p.id} value={p.id}>
@@ -2003,7 +1978,7 @@ export function Universe({
               <select
                 value={activeFact?.id || ''}
                 onChange={(e) => setDecisionFactId(e.target.value)}
-                className="min-w-[220px] flex-1 rounded-lg border border-line bg-card px-2.5 py-1 text-xs text-foreground"
+                className="min-w-[220px] flex-1 bg-graph-select"
               >
                 {facts.map((f) => (
                   <option key={f.id} value={f.id}>
@@ -2019,7 +1994,7 @@ export function Universe({
                   if (!facts.length) return;
                   setDecisionFactId(facts[(activeIdx - 1 + facts.length) % facts.length].id);
                 }}
-                className="rounded-lg border border-line bg-card px-2.5 py-1 text-xs text-foreground hover:bg-secondary"
+                className="bg-graph-btn bg-graph-btn-sm"
               >
                 ← Anterior
               </button>
@@ -2029,7 +2004,7 @@ export function Universe({
                   if (!facts.length) return;
                   setDecisionFactId(facts[(activeIdx + 1) % facts.length].id);
                 }}
-                className="rounded-lg border border-line bg-card px-2.5 py-1 text-xs text-foreground hover:bg-secondary"
+                className="bg-graph-btn bg-graph-btn-sm"
               >
                 Próxima →
               </button>
@@ -2039,19 +2014,19 @@ export function Universe({
                   setDecisionOnlyRevised((v) => !v);
                   setDecisionFactId(null);
                 }}
-                className={`rounded-lg border px-2.5 py-1 text-xs ${decisionOnlyRevised ? 'border-accent bg-accent text-white' : 'border-line bg-card text-foreground'}`}
+                className={`rounded-lg border px-2.5 py-1 text-xs ${decisionOnlyRevised ? 'bg-graph-btn-primary' : 'border-line bg-card text-foreground'}`}
               >
                 Só revisões
               </button>
             </div>
 
-            <div className="overflow-hidden rounded-xl border border-line bg-card p-4">
+            <div className="bg-graph-stage p-4">
               <svg viewBox={`0 0 ${BW} ${BH}`} className="block h-[490px] w-full select-none">
                 <defs>
                   {leftList.map((s, i) => {
                     const cy1 = lStartY + i * (lCardH + lGap) + lCardH / 2;
                     const cy2 = coreY + 46 + ((i + 0.5) / lCount) * (coreH - 92);
-                    const hCol = HARNESS_COLOR[normalizeHarness(s.tool)] || '#6aa7ce';
+                    const hCol = HARNESS_COLOR[normalizeHarness(s.tool)] || 'var(--g-blue)';
                     return (
                       <linearGradient key={`dl-${s.uid}`} id={`dl-${i}`} gradientUnits="userSpaceOnUse" x1={leftPortX} y1={cy1} x2={coreLeftX} y2={cy2}>
                         <stop offset="0%" stopColor={hCol} stopOpacity={0.88} />
@@ -2062,7 +2037,7 @@ export function Universe({
                   {rightList.map((t, i) => {
                     const cy1 = coreY + 46 + ((i + 0.5) / rCount) * (coreH - 92);
                     const cy2 = rStartY + i * (rCardH + rGap) + rCardH / 2;
-                    const oCol = t.status === 'completed' ? 'var(--accent)' : '#e4ac4e';
+                    const oCol = t.status === 'completed' ? 'var(--g-moss)' : 'var(--g-amber)';
                     return (
                       <linearGradient key={`dr-${t.id}`} id={`dr-${i}`} gradientUnits="userSpaceOnUse" x1={coreRightX} y1={cy1} x2={rightPortX} y2={cy2}>
                         <stop offset="0%" stopColor={coreCol} stopOpacity={0.82} />
@@ -2085,7 +2060,7 @@ export function Universe({
                 {leftList.map((s, i) => {
                   const cy1 = lStartY + i * (lCardH + lGap) + lCardH / 2;
                   const cy2 = coreY + 46 + ((i + 0.5) / lCount) * (coreH - 92);
-                  const hCol = HARNESS_COLOR[normalizeHarness(s.tool)] || '#6aa7ce';
+                  const hCol = HARNESS_COLOR[normalizeHarness(s.tool)] || 'var(--g-blue)';
                   const isClose = Math.abs(t0 - s.ts) < 86_400_000 * 3;
                   return (
                     <g key={`fl-${s.uid}`}>
@@ -2106,7 +2081,7 @@ export function Universe({
                 {rightList.map((t, i) => {
                   const cy1 = coreY + 46 + ((i + 0.5) / rCount) * (coreH - 92);
                   const cy2 = rStartY + i * (rCardH + rGap) + rCardH / 2;
-                  const oCol = t.status === 'completed' ? 'var(--accent)' : '#e4ac4e';
+                  const oCol = t.status === 'completed' ? 'var(--g-moss)' : 'var(--g-amber)';
                   const direct = Boolean(activeFact && t.decisionId === activeFact.id);
                   return (
                     <g key={`fr-${t.id}`}>
@@ -2129,10 +2104,10 @@ export function Universe({
                     <button
                       type="button"
                       onClick={() => handleOpenSession?.(s)}
-                      className="flex h-full w-full flex-col justify-center rounded-lg border border-line bg-background/80 px-2.5 py-1.5 text-left hover:border-accent"
+                      className="flex h-full w-full flex-col justify-center rounded-lg border border-line bg-background/80 px-2.5 py-1.5 text-left hover:border-[var(--g-moss)]"
                     >
                       <div className="flex justify-between font-mono text-[10px] text-muted-foreground">
-                        <span className="text-sky-400">{s.tool}</span>
+                        <span className="text-[var(--g-blue)]">{s.tool}</span>
                         <span>{fmtDelta(s.ts, t0)}</span>
                       </div>
                       <div className="truncate text-xs font-medium text-foreground">{trunc(s.title || s.preview, 46)}</div>
@@ -2142,9 +2117,14 @@ export function Universe({
 
                 <foreignObject x={coreX} y={coreY} width={coreW} height={coreH}>
                   <div
-                    className={`flex h-full w-full flex-col justify-between rounded-xl border p-4 shadow-md ${
-                      activeFact?.revised ? 'border-[#df8260] bg-[#df8260]/10' : 'border-accent bg-accent/10'
-                    }`}
+                    className="flex h-full w-full flex-col justify-between rounded-xl border p-4 shadow-md"
+                    style={{
+                      borderWidth: 1.5,
+                      borderColor: activeFact?.revised ? 'var(--g-terracotta)' : 'var(--g-moss)',
+                      background: activeFact?.revised
+                        ? 'linear-gradient(165deg, var(--g-terracotta-soft), var(--g-surface) 58%)'
+                        : 'linear-gradient(165deg, var(--g-moss-soft), var(--g-surface) 58%)',
+                    }}
                   >
                     <div>
                       <div className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
@@ -2167,7 +2147,7 @@ export function Universe({
                       <button
                         type="button"
                         onClick={() => jumpToExplore(project.id)}
-                        className="rounded-md bg-accent px-2.5 py-1 text-xs font-medium text-white"
+                        className="bg-graph-btn bg-graph-btn-sm bg-graph-btn-primary"
                       >
                         Explorar projeto
                       </button>
@@ -2175,7 +2155,7 @@ export function Universe({
                         <button
                           type="button"
                           onClick={() => onOpenChat(project.id)}
-                          className="rounded-md border border-line bg-card px-2.5 py-1 text-xs text-foreground"
+                          className="bg-graph-btn bg-graph-btn-sm"
                         >
                           Perguntar ao Hermes
                         </button>
@@ -2189,9 +2169,9 @@ export function Universe({
                     <button
                       type="button"
                       onClick={() => onOpenTask?.(t.id)}
-                      className="flex h-full w-full flex-col justify-center rounded-lg border border-line bg-background/80 px-2.5 py-1.5 text-left hover:border-accent"
+                      className="flex h-full w-full flex-col justify-center rounded-lg border border-line bg-background/80 px-2.5 py-1.5 text-left hover:border-[var(--g-moss)]"
                     >
-                      <div className="font-mono text-[10px] text-amber-400">tarefa · {t.status}</div>
+                      <div className="font-mono text-[10px] text-[var(--g-amber)]">tarefa · {t.status}</div>
                       <div className="truncate text-xs font-medium text-foreground">{trunc(t.title, 46)}</div>
                     </button>
                   </foreignObject>
@@ -2211,7 +2191,7 @@ export function Universe({
                         setDecisionProjectId(r.projectId);
                         setDecisionFactId(null);
                       }}
-                      className="rounded-md border border-line bg-background px-2 py-0.5 text-xs text-foreground hover:border-accent"
+                      className="bg-graph-btn bg-graph-btn-sm"
                     >
                       ↗ {r.projectName} <span className="text-muted-foreground">({trunc(r.concept, 16)})</span>
                     </button>
@@ -2235,7 +2215,7 @@ export function Universe({
         <Suspense
           fallback={
             <div className="flex h-[520px] items-center justify-center gap-2 rounded-xl border border-line bg-card text-xs text-muted-foreground">
-              <LoaderCircle className="h-4 w-4 animate-spin text-accent" />
+              <LoaderCircle className="h-4 w-4 animate-spin text-[var(--g-moss-text)]" />
               Carregando Cone Temporal 3D…
             </div>
           }
@@ -2255,7 +2235,7 @@ export function Universe({
       {reading && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={() => setReading(undefined)}>
           <div
-            className="flex max-h-[80vh] w-full max-w-2xl flex-col gap-3 overflow-hidden rounded-xl border border-line bg-card p-4 shadow-xl"
+            className="flex max-h-[80vh] w-full max-w-2xl flex-col gap-3 bg-graph-stage p-4 shadow-xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between border-b border-line pb-2">

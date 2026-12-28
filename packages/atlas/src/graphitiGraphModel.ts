@@ -78,10 +78,10 @@ export const PALETTE_LIGHT = [
 ];
 
 export const HARNESS_COLOR: Record<string, string> = {
-  Hermes: 'var(--accent)',
-  Codex: '#df8260',
-  Claude: '#e4ac4e',
-  Antigravity: '#6aa7ce',
+  Hermes: 'var(--g-moss, #315c4c)',
+  Codex: 'var(--g-terracotta, #be6f50)',
+  Claude: 'var(--g-amber, #9a6a12)',
+  Antigravity: 'var(--g-blue, #2f6c94)',
 };
 
 export function parseTime(iso?: string | null): number {
