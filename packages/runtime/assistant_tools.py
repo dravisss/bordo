@@ -11,6 +11,7 @@ EVIDENCE_POLICY = (
     "Para desempenho e consumo use bordo_medir. Use compare=true no pedido de nova medição após ajuste. Diferencie observações, hipóteses e experimento. "
     "Para investigar limpeza use bordo_inspecionar. Informe amostragem e limite se next tiver valor. Nunca afirme que um servidor sem conexões está abandonado. Só proponha checkServer ou checkTree se pedirem uma ação sobre um alvo claro. "
     "Para impacto atual no Atlas, busque o id neste turno antes de usar bordo_impacto. Jamais infira que não há impacto real a partir de uma lista vazia: diga que não encontrou bloqueios registrados neste recorte. Sinais não provam causalidade. Para comparar datas use apenas bordo_propor focusAtlas com at e compareAt. A navegação local solicitada é conferida após a resposta. "
+    "Para mostrar vários projetos no mapa, busque cada id e faça uma única proposta focusAtlas com projectIds. Para mostrar um território, focusAtlas com territory. Para trocar o tema de um território, atlasTheme com o nome dito pela pessoa: diga que falta confirmar no cartão, nunca que já trocou. Se ela não disser o tema ou o território, pergunte. "
     "Diferencie projetos pelo identificador e pasta. Para comparar identidades, leia os projetos "
     "e confira as raízes Git. Não una projetos pelo nome. Se houver mais de um destino plausível, "
     "explique as diferenças e pergunte antes de propor mudanças ou delegações. "
@@ -26,6 +27,12 @@ EVIDENCE_POLICY = (
     "sem mudar dados quando o pedido for apenas de análise. Para reconstruir conversas, leia "
     "os trechos antes de atribuir decisões ou ações e sinalize históricos indisponíveis. "
 )
+
+# Mesmas chaves e nomes de packages/atlas/src/vilas/geografia.ts (há teste conferindo).
+ATLAS_THEMES = dict(trigal='Trigal',cerejeiras='Cerejeiras',vulcao='Vulcão',neve='Neve',dunas='Dunas',cogumelos='Cogumelos',
+    canion='Cânion',laguna='Laguna',lavanda='Lavanda',outono='Outono',pinheiral='Pinheiral',cha='Campos de chá',oliveiras='Oliveiras',
+    pedreira='Pedreira',cristais='Cristais',selva='Selva',flores='Campo de flores',charneca='Charneca',savana='Savana',
+    pantano='Pântano',arrozal='Arrozal',pirata='Ilha pirata')
 
 FIELDS = {
  'projects':'id name projectKind familyName aliases root roots branch status source apiId category lastActivityAt nextStep updatedAt',
@@ -49,7 +56,8 @@ OPS = {
  'verifyChange':'projectId,path,check,before,after,baseHash,taskId?,worktree? (mesmo boolean da reprodução. true cria e remove worktree Git temporária com o arquivo indicado. Nunca altera o original)',
  'checkServer':'projectId,pid,port (prévia antes de encerrar)', 'checkTree':'projectId,path (prévia antes de remover)',
  'filterSessions':'agent,days (1,7,30),position (1=mais recente),projectId?', 'goBack':'sem campos',
- 'focusAtlas':'taskId ou projectId,at? (YYYY-MM-DD ou today),compareAt?', 'atlasImpact':'taskId ou projectId',
+ 'focusAtlas':'taskId ou projectId,at? (YYYY-MM-DD ou today),compareAt?. Ou só projectIds:string[] (2 a 12 projetos juntos no mapa de vilas). Ou só territory (nome do território)',
+ 'atlasTheme':'territory (nome do território) ou projectId, theme ('+', '.join(ATLAS_THEMES)+' ou automatico). Só visual, pede confirmação da pessoa', 'atlasImpact':'taskId ou projectId',
  'deleteTask':'taskId (exclusão permanente, prefira archiveTask se houver dúvida)','deleteProject':'projectId (exclusão permanente, prefira archiveProject)','resetPositions':'sem campos (recalcula o Atlas inteiro)',
  'navigate':'view (now,attention,resume,notes,projects,project,sessions,deliverables,diary,atlas,memory,chat,environment,skills,settings,catalog), projectId?, tab?',
  'openSession':'sessionUid, desktop (boolean)', 'openDelivery':'deliveryId, finder? (boolean)',
@@ -278,6 +286,13 @@ class Desk:
                 if dest in path:chains.append(dict(ids=path+[dest],cycle=True,truncated=False))
                 else:visit(path+[dest])
         visit([uid])
+        # um projeto também bloqueia pelas próprias tarefas
+        if uid in self.projects:
+            for i,(kind,pid,_) in active.items():
+                if kind=='tasks' and pid==uid and i in outgoing:
+                    include(i)
+                    visit([i])
+            chains=[c for c in chains if not any(o is not c and len(o['ids'])>len(c['ids']) and o['ids'][-len(c['ids']):]==c['ids'] for o in chains)]
         for i in list(signals)[:6]:include(i)
         result=dict(source='Índice local do Atlas · itens em aberto no escopo',index=self.data.get('generatedAt'),
                     apiOnline=self.data.get('apiOnline',False),readAt=self.read_at,nodes=nodes,declaredChains=chains,
@@ -317,10 +332,30 @@ class Desk:
                     if not source or (k=='decisionId' and (source.get('kind')!='decision' or source.get('supersededBy') or source.get('validTo'))):
                         return json.dumps(dict(erro='Vínculo inválido, superado ou de outro projeto. Consulte novamente.',campo=k))
             for k,v in params.items():
-                if k in ('attentionIds','sessionUids','deliveryIds') and (not isinstance(v,list) or any(i not in self.seen for i in v)):return '{"erro":"Localize todos os itens no escopo."}'
+                if k in ('attentionIds','sessionUids','deliveryIds','projectIds') and (not isinstance(v,list) or any(i not in self.seen for i in v)):return '{"erro":"Localize todos os itens no escopo."}'
                 if k in ('decisionId','captureId','otherId','projectId','taskId','sessionUid','deliveryId','skillId','roomId','sourceId','targetId','attentionId','relationId','originUid','deliverableId') and v not in self.seen:
                     return json.dumps(dict(erro='Busque o identificador exato antes de propor a ação',campo=k))
+            if op=='atlasTheme':
+                place=[k for k in ('territory','projectId') if k in params]
+                theme=norm(params.get('theme','')).strip()
+                keys={norm(n):k for k,n in ATLAS_THEMES.items()}
+                theme=theme if theme in ATLAS_THEMES or theme=='automatico' else keys.get(theme)
+                if not theme:return json.dumps(dict(erro='Tema desconhecido. Pergunte qual usar.',temas=list(ATLAS_THEMES.values())),ensure_ascii=False)
+                if len(place)!=1 or set(params)-{'territory','projectId','theme'} or not isinstance(params[place[0]],str) or not 0<len(params[place[0]].strip())<=80:
+                    return '{"erro":"Informe o território pelo nome ou um projeto localizado neste turno."}'
+                if place[0]=='projectId' and params['projectId'] not in self.projects:return '{"erro":"Projeto fora do escopo."}'
+                params=dict(params,theme=theme)
             spec=dict(op=op,args=params)
+            if op=='focusAtlas' and ('projectIds' in params or 'territory' in params):
+                ids=params.get('projectIds')
+                place=params.get('territory')
+                if len(params)!=1 or ('projectIds' in params and (len(set(ids))!=len(ids) or not 2<=len(ids)<=12 or any(i not in self.projects for i in ids))) \
+                        or ('territory' in params and (not isinstance(place,str) or not 0<len(place.strip())<=80)):
+                    return '{"erro":"Envie só projectIds, de 2 a 12 projetos localizados neste turno, ou só territory."}'
+                spec['direct']=True
+                # um mapa só mostra um foco: o pedido em grupo substitui os anteriores
+                self.proposals=[p for p in self.proposals if p['op']!='focusAtlas']+[spec]
+                return '{"estado":"Abertura local solicitada. O app confere o destino após a resposta."}'
             if op in ('focusAtlas','atlasImpact'):
                 uid=params.get('taskId') or params.get('projectId')
                 ref=self.refs.get(uid)

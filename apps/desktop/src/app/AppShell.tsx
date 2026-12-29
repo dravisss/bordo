@@ -1,7 +1,12 @@
 import { captureEvent } from '../features/core/triageModel';
 import {TaskDetail} from '../features/vertical/TaskDetail';
 import { HermesScheduler } from '../features/system/HermesPanel';
-import { invokeNative, isNativeHost, loadSessionTranscript } from '../bridge/client';
+import {
+  invokeNative,
+  isNativeHost,
+  loadSessionTranscript,
+  type RealDatasetPayload,
+} from '../bridge/client';
 import React, { useEffect, useState } from 'react';
 import {
   Activity,
@@ -35,6 +40,7 @@ import {
 } from 'lucide-react';
 import type { ViewId } from '@bordo/domain';
 import { AtlasWorkspace } from '@bordo/atlas';
+import { villageInside } from '../features/vertical/VillageInside';
 import { Badge, Button, cx } from '@bordo/ui';
 import {
   CommandDialog,
@@ -48,7 +54,7 @@ import {
 import { Toaster } from '@/components/ui/sonner';
 import { Kbd } from '@/components/ui/kbd';
 import { ContextMenu } from '@/components/ui/context-menu';
-import { useBordoStore } from '../store/useBordoStore';
+import { saveAtlasChoice, useBordoStore } from '../store/useBordoStore';
 import { AttentionView, NotesView, NowView, ResumeView } from '../features/core/NowAttentionResumeNotes';
 import {
   DeliverablesView,
@@ -133,7 +139,8 @@ export function AppShell() {
   } = useBordoStore();
 
   const archive = dataset as typeof dataset &
-    Pick<React.ComponentProps<typeof AtlasWorkspace>, 'positions' | 'constellations'>;
+    Pick<React.ComponentProps<typeof AtlasWorkspace>, 'positions' | 'constellations'> &
+    Pick<RealDatasetPayload, 'atlasThemes' | 'atlasTerritories'>;
   const atlasProject = useBordoStore((s) =>
     s.history.at(-1)?.view === 'project' ? s.selectedProjectId : null,
   );
@@ -355,8 +362,20 @@ export function AppShell() {
             memoryFacts={dataset.memoryFacts}
             memoryEdges={dataset.memoryEdges}
             processes={dataset.environment.processes}
+            environment={dataset.environment}
+            inside={villageInside}
             positions={archive.positions}
             constellations={archive.constellations}
+            deliverables={dataset.deliverables}
+            territories={archive.atlasTerritories}
+            themes={archive.atlasThemes}
+            onTerritory={(projectId, territory) =>
+              saveAtlasChoice('atlasTerritories', projectId, territory)
+            }
+            onTheme={(territory, theme) => saveAtlasChoice('atlasThemes', territory, theme)}
+            onAgents={
+              isNativeHost() ? () => invokeNative('queryMemory', { action: 'atlas.agents' }) : undefined
+            }
             selectedProjectId={atlasProject}
             onOpenProject={(projectId) => navigate('project', { projectId })}
             onOpenChat={(projectId) => createRoom({ projectId })}
@@ -679,7 +698,7 @@ export function AppShell() {
           )}
         </main>
 
-        {taskId && <aside key={taskId} aria-label="Ficha da tarefa" className="shrink-0 border-l border-line bg-paper overflow-y-auto p-4 w-[min(460px,46vw)] max-[1150px]:absolute max-[1150px]:inset-y-12 max-[1150px]:right-0 max-[1150px]:w-[min(460px,95vw)] max-[1150px]:shadow-xl z-20">
+        {taskId && <aside key={taskId} aria-label="Ficha da tarefa" className={cx(view === 'atlas' && 'absolute inset-y-12 right-0 shadow-xl', "shrink-0 border-l border-line bg-paper overflow-y-auto p-4 w-[min(460px,46vw)] max-[1150px]:absolute max-[1150px]:inset-y-12 max-[1150px]:right-0 max-[1150px]:w-[min(460px,95vw)] max-[1150px]:shadow-xl z-20")}>
           <TaskDetail id={taskId} onClose={()=>setTaskId(null)} />
         </aside>}
         {rightOpen && !taskId && (

@@ -11,7 +11,7 @@ import type { WorktreeInfo } from '@bordo/domain';
 type Tree = WorktreeInfo & { main?: boolean; locked?: boolean; exists?: boolean };
 type Target = { op: 'tree'; path: string } | { op: 'port'; pid: string; port: string };
 const field = 'bg-card border border-line-input px-2.5 py-1.5 rounded-[5px] text-[13px] min-w-0';
-function Verify({ target }: { target: Target }) {
+export function Verify({ target }: { target: Target }) {
   const [busy, wait] = useState(false);
   const [result, show] = useState<{ nonce?: string; message: string; error?: boolean }>();
   const [applying, apply] = useState(false);

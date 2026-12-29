@@ -138,8 +138,8 @@
   --sidebar-accent-foreground: var(--bordo-ink);
   --sidebar-border: var(--bordo-line);
   --sidebar-ring: var(--bordo-focus-ring);
-  --kit-font-ui: var(--font-geist), var(--font-inter), -apple-system, BlinkMacSystemFont, "SF Pro Display", "Helvetica Neue", Arial, sans-serif;
-  --kit-font-mono: var(--font-geist-mono), ui-monospace, "SF Mono", "Cascadia Code", "Fira Code", Menlo, Consolas, monospace;
+  --kit-font-ui: var(--font-geist, Geist), var(--font-inter, Inter), -apple-system, BlinkMacSystemFont, "SF Pro Display", "Helvetica Neue", Arial, sans-serif;
+  --kit-font-mono: var(--font-geist-mono, "Geist Mono"), ui-monospace, "SF Mono", "Cascadia Code", "Fira Code", Menlo, Consolas, monospace;
   --kit-color-grey-50: #fcfcfc;
   --kit-color-grey-100: #f9f9f9;
   --kit-color-grey-200: #f0f0f0;

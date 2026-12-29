@@ -4,7 +4,8 @@ import { executeIsolatedChange } from './isolatedChange';
 import { executeDeliveryAction } from './deliveries';
 import { planLayout, section } from './layout';
 import { preference } from './preferences';
-import { executeAtlasAction, isAtlasHistorical } from './atlasActions';
+import { Amostra, nomeDoTema, ultimoMapa, achaTema, achaTerritorio } from '@bordo/atlas';
+import { executeAtlasAction, executeAtlasTheme, isAtlasHistorical } from './atlasActions';
 import { executeTriageAction } from '../core/triageActions';
 import React from 'react';
 import {
@@ -72,6 +73,9 @@ const fields: Record<string, string> = {
   mode: 'Modo',
   roles: 'Papéis',
   groupId: 'Seção',
+  territory: 'Território',
+  theme: 'Tema',
+  projectIds: 'Projetos',
   direction: 'Posição',
   name: 'Nome',
   status: 'Estado',
@@ -101,6 +105,7 @@ const labels: Record<string, string> = {
   deleteTask: 'Excluir tarefa e relações permanentemente',
   resetPositions: 'Recalcular o mapa inteiro',
   focusAtlas: 'Mostrar no Atlas',
+  atlasTheme: 'Trocar o tema do território',
   atlasImpact: 'Investigar dependências',
   filterSessions: 'Filtrar sessões',
   goBack: 'Voltar',
@@ -193,6 +198,7 @@ export async function perform(
   nonce?: string,
   onCreatedTask?: (id: string) => void,
   reviewed?: ReturnType<typeof reviewDelegation>,
+  onUndo?: (args: Record<string, unknown>) => void,
 ) {
   const s = get(),
     d = s.dataset,
@@ -358,6 +364,8 @@ export async function perform(
     case 'focusAtlas':
     case 'atlasImpact':
       return executeAtlasAction({ op, args: a }, d, p.scope);
+    case 'atlasTheme':
+      return executeAtlasTheme(a, d, p.scope, p.id.endsWith('-undo'), onUndo);
     case 'attention_preview':
     case 'attention_snooze':
     case 'linkCapture':
@@ -575,6 +583,8 @@ function destination(args: Record<string, unknown>) {
 }
 function reverse(p: WorkProposal) {
   if (!p.receipt || p.failed) return;
+  if (p.op === 'atlasTheme')
+    return p.undo && { op: p.op, args: p.undo, scope: p.scope, id: p.id + '-undo' };
   const inverse: Record<string, string> = { completeTask: 'reopenTask', reopenTask: 'completeTask' };
   const op = inverse[p.op];
   if (!op) return;
@@ -607,6 +617,9 @@ export async function followLocalRequest(room: ChatRoom, message: ChatMessage) {
   const atlas = ['atlasImpact','focusAtlas'].includes(p.op) &&
     Object.keys(p.args).every(k=>['taskId','projectId','at','compareAt'].includes(k)) &&
     (typeof p.args.taskId==='string') !== (typeof p.args.projectId==='string');
+  const keys = Object.keys(p.args).join();
+  const many = p.op === 'focusAtlas' && (keys === 'projectIds' ? Array.isArray(p.args.projectIds) : keys === 'territory');
+  if (many) return followMany(p, live, message);
   if (!session && !project && !atlas) return;
   const target = session ? p.args.sessionUid : atlas && p.args.taskId ? p.args.taskId : p.args.projectId;
   const ref = message.references?.find(
@@ -633,14 +646,27 @@ export async function followLocalRequest(room: ChatRoom, message: ChatMessage) {
     failed = true;
     receipt = error instanceof Error ? error.message : 'Não foi possível conferir a seleção.';
   }
+  record(room, message, { ...p, receipt, failed });
+}
+function record(room: ChatRoom, message: ChatMessage, p: WorkProposal) {
   const latest = current(room);
   if (latest && same(latest.projectIds, p.scope))
     get().saveConversation({
       ...latest,
-      messages: latest.messages.map((m) =>
-        m.id !== message.id ? m : { ...m, proposals: [{ ...p, receipt, failed }] },
-      ),
+      messages: latest.messages.map((m) => (m.id !== message.id ? m : { ...m, proposals: [p] })),
     });
+}
+/** Vários projetos ou um território: quem valida nomes e escopo é a própria ação do Atlas. */
+async function followMany(p: WorkProposal, room: ChatRoom, message: ChatMessage) {
+  let receipt = '',
+    failed = false;
+  try {
+    receipt = await perform(p, room);
+  } catch (error) {
+    failed = true;
+    receipt = error instanceof Error ? error.message : 'Não foi possível abrir as vilas.';
+  }
+  record(room, message, { ...p, receipt, failed });
 }
 function AlertSource({ item, scope }: { item: WorkReference; scope: string[] }) {
   const alert = useBordoStore(({ dataset }) =>
@@ -740,6 +766,33 @@ function LayoutPreview({proposal:p}:{proposal:WorkProposal}) {
     </div>;
   } catch(e){return <p role="alert">{e instanceof Error?e.message:'Organização inválida.'}</p>}
 }
+/** O território e os dois temas, se o mapa já foi aberto nesta sessão. */
+function themePlan(args: Record<string, unknown>) {
+  const map = ultimoMapa();
+  if (!map) return;
+  try {
+    const g = args.projectId
+      ? map.territorios.find((t) => t.projetos.includes(args.projectId as string))
+      : achaTerritorio(map, args.territory);
+    return g && { g, theme: achaTema(args.theme) };
+  } catch {
+    return;
+  }
+}
+function ThemePreview({ args }: { args: Record<string, unknown> }) {
+  const plan = themePlan(args);
+  if (!plan) return null;
+  return (
+    <div className="space-y-1.5">
+      <p className="m-0">{plan.g.nome}</p>
+      <p className="m-0 flex flex-wrap items-center gap-2">
+        <Amostra tema={plan.g.tema} /> {nomeDoTema(plan.g.tema)}
+        <span className="text-ink-quiet">para</span>
+        {plan.theme && <Amostra tema={plan.theme} />} {nomeDoTema(plan.theme)}
+      </p>
+    </div>
+  );
+}
 const pending = new Set<string>();
 export function WorkPanel({ room, message: m }: { room: ChatRoom; message: ChatMessage }) {
   const indexedTasks = useBordoStore((s) => s.dataset.tasks);
@@ -755,6 +808,7 @@ export function WorkPanel({ room, message: m }: { room: ChatRoom; message: ChatM
     set(p.id);
     error('');
     let createdTaskId: string | undefined;
+    let undo: WorkProposal['undo'];
     let receipt = '',
       failed = false;
     try {
@@ -768,6 +822,9 @@ export function WorkPanel({ room, message: m }: { room: ChatRoom; message: ChatM
           createdTaskId = id;
         },
         reviewed,
+        (args) => {
+          undo = args;
+        },
       );
     } catch (e) {
       if (e instanceof Preview) {
@@ -792,7 +849,7 @@ export function WorkPanel({ room, message: m }: { room: ChatRoom; message: ChatM
                 ...x,
                 proposals: x.proposals?.map((q) =>
                   q.id === p.id
-                    ? { ...q, receipt, failed, afterVersion, createdTaskId }
+                    ? { ...q, receipt, failed, afterVersion, createdTaskId, undo }
                     : undoOf?.id === q.id && !failed
                       ? { ...q, receipt: q.receipt + ' · Revertida. ' + receipt, reversed: true }
                       : q,
@@ -830,8 +887,9 @@ export function WorkPanel({ room, message: m }: { room: ChatRoom; message: ChatM
           {p.op === 'createLocalSkill' && <p className="break-all">{destination(p.args)}</p>}
           <b>{labels[p.op] ?? 'Proposta'}</b>
           {!p.receipt && ['sidebar','model'].includes(p.op) && <LayoutPreview proposal={p}/>}
+          {p.op === 'atlasTheme' && !p.receipt && <ThemePreview args={p.args} />}
           <div className="break-words whitespace-pre-wrap">
-            {p.op!=='sidebar' && Object.entries(p.args)
+            {p.op!=='sidebar' && !(p.op==='atlasTheme' && !p.receipt && themePlan(p.args)) && Object.entries(p.args)
               .filter(
                 ([key]) =>
                   p.op !== 'delegate' ||
@@ -841,7 +899,7 @@ export function WorkPanel({ room, message: m }: { room: ChatRoom; message: ChatM
               .map(([k, v]) => (
                 <div key={k}>
                   <span className="text-ink-quiet">{fields[k] ?? k} · </span>
-                  {(['at','compareAt'].includes(k) && v==='today' ? 'Hoje' : m.references?.find((r) => r.id === v)?.label) ??
+                  {(['at','compareAt'].includes(k) && v==='today' ? 'Hoje' : k==='theme' && typeof v==='string' ? nomeDoTema(v==='automatico' ? null : v) : m.references?.find((r) => r.id === v)?.label) ??
                     (typeof v === 'string' && ['view', 'tab', 'mode', 'access'].includes(k)
                       ? (words[v] ?? v)
                       : typeof v === 'string'
@@ -849,7 +907,7 @@ export function WorkPanel({ room, message: m }: { room: ChatRoom; message: ChatM
                         : typeof v === 'boolean'
                           ? words[String(v)]
                           : Array.isArray(v)
-                            ? v.join(' · ')
+                            ? v.map((x) => m.references?.find((r) => r.id === x)?.label ?? x).join(' · ')
                             : JSON.stringify(v))}
                 </div>
               ))}
@@ -887,7 +945,7 @@ export function WorkPanel({ room, message: m }: { room: ChatRoom; message: ChatM
               Ler no Bordo
             </Button>
           )}
-          {reverse(p) && !p.reversed && p.afterVersion && (
+          {reverse(p) && !p.reversed && (p.afterVersion || p.undo) && (
             <Button size="sm" variant="ghost" disabled={!!busy} onClick={() => run(reverse(p)!, false, p)}>
               Desfazer
             </Button>

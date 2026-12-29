@@ -153,4 +153,4 @@ with contextlib.redirect_stdout(sys.stderr):
         }
     finally:
         db.close()
-print(json.dumps(dict(text=answer, id=key, usage=usage, reports=desk.reports if desk else {}, metrics=sample or None, references=[desk.refs[i] for i in dict.fromkeys(desk.read_ids + [v for a in desk.proposals for v in a["args"].values() if isinstance(v,str) and v in desk.refs]+list(desk.refs))][:36] if desk else [], proposals=desk.proposals if desk else [])), flush=True)
+print(json.dumps(dict(text=answer, id=key, usage=usage, reports=desk.reports if desk else {}, metrics=sample or None, references=[desk.refs[i] for i in dict.fromkeys(desk.read_ids + [v for a in desk.proposals for x in a["args"].values() for v in (x if isinstance(x,list) else [x]) if isinstance(v,str) and v in desk.refs]+list(desk.refs))][:36] if desk else [], proposals=desk.proposals if desk else [])), flush=True)

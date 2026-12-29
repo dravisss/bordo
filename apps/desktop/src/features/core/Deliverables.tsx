@@ -29,7 +29,7 @@ function drain() {
     });
   }
 }
-function Cover({ file: f }: { file: FileItem }) {
+export function Cover({ file: f }: { file: FileItem }) {
   const ref = useRef<HTMLDivElement>(null);
   const cacheKey = f.path + '-' + (f.contentId || f.changeStamp || f.updatedAt);
   const [src, set] = useState(thumbCache.get(cacheKey));

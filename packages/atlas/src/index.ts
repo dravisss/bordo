@@ -6,3 +6,7 @@ export { readMemoryFocus, resolveMemorySession, type MemoryFocus } from './memor
 export { Universe, type UniverseProps } from './Universe';
 export { AtlasTopography, type AtlasTopographyProps } from './AtlasTopography';
 export * from './topographyModel';
+export { AtlasVilas, type AtlasVilasProps } from './AtlasVilas';
+export { achaTema, achaTerritorio, esperaMapa, mapaEmTexto, mapaNaTela, nomeDoTema, ultimoMapa } from './vilas/conversa';
+export { Amostra } from './vilas/SeletorDeTema';
+export type { Dentro as InsideVillage, Area as InsideArea, ItemDePasta as InsideFolderItem } from './vilas/Interior';

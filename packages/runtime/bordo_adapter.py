@@ -655,6 +655,7 @@ def load_dataset(*, display=False) -> dict[str, Any]:
         "privateProjects":previous.get("privateProjects",{}), "sessionAssignments":saved.get("sessionAssignments",{}),
         "constellations":raw_archive.get("graph",{}).get("constellations",[]),
         "positions":{api_proj_id_map[x["id"]]:dict(x=x["x"],y=x["y"]) for x in raw_archive.get("graph",{}).get("nodes",[]) if x["id"] in api_proj_id_map},
+        "atlasThemes":saved.get("atlasThemes",{}), "atlasTerritories":saved.get("atlasTerritories",{}),
         "drafts":drafts,
         "sidebarConfig": sidebar,
         "density":saved.get("density","comfortable"),
@@ -725,6 +726,11 @@ def main() -> None:
         for key in ("next","context","sessionFavorites"):
             if key in patch:
                 patch[key]={**saved.get(key,{}),**patch[key]}
+        # Escolhas do Atlas, uma por território ou projeto; null devolve ao automático.
+        for key in ("atlasThemes","atlasTerritories"):
+            if key in patch:
+                merged={**saved.get(key,{}),**patch[key]}
+                patch[key]={k:v for k,v in merged.items() if v is not None}
         if "memoryChoices" in patch:
             patch["memoryChoices"]={**saved.get("memoryChoices",{}),**patch["memoryChoices"]}
         saved.update(patch)

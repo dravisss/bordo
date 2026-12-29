@@ -1,7 +1,18 @@
 import type { BordoDataset } from '@bordo/domain';
-import { focusAtlas, impactPaths, impactReport, atlasDay, type ImpactEdge } from '@bordo/atlas';
+import {
+  achaTema,
+  achaTerritorio,
+  esperaMapa,
+  focusAtlas,
+  impactOf,
+  impactReport,
+  mapaNaTela,
+  atlasDay,
+  nomeDoTema,
+  type ImpactEdge,
+} from '@bordo/atlas';
 import { invokeNative } from '../../bridge/client';
-import { useBordoStore } from '../../store/useBordoStore';
+import { saveAtlasChoice, useBordoStore, type RealDataset } from '../../store/useBordoStore';
 export { isAtlasHistorical } from '@bordo/atlas';
 
 type Snapshot = {
@@ -10,13 +21,97 @@ type Snapshot = {
   meta: { at?: string; approximate?: boolean };
 };
 
+type Args = Record<string, unknown>;
+const only = (args: Args, keys: string[]) => {
+  if (Object.keys(args).some((k) => !keys.includes(k)))
+    throw Error('Proposta com campos inesperados. Peça uma nova consulta.');
+};
+const visible = (data: BordoDataset, scope: string[]) =>
+  data.projects.filter((p) => !p.private && (!scope.length || scope.includes(p.id)));
+
+/** Vários projetos de uma vez, ou um território: só as vilas mostram. */
+async function focusMany(args: Args, data: BordoDataset, scope: string[]) {
+  const projects = visible(data, scope);
+  const open = (extra: { group?: string[]; territory?: string }) => {
+    focusAtlas({ id: '', at: null, allowed: [], impact: false, vilas: true, ...extra });
+    const store = useBordoStore.getState();
+    store.navigate('atlas');
+    store.setAssistantOpen(false);
+  };
+  if (args.territory !== undefined) {
+    only(args, ['territory']);
+    const initial = useBordoStore.getState();
+    // sem o mapa aberto não há como conferir o nome: abre as vilas antes
+    const g = achaTerritorio(mapaNaTela() ?? (open({}), await esperaMapa()), args.territory);
+    if (!g.projetos.some((id) => projects.some((p) => p.id === id)))
+      throw Error('Esse território não tem projetos neste escopo.');
+    if (
+      useBordoStore.getState().view !== 'atlas' ||
+      useBordoStore.getState().activeRoomId !== initial.activeRoomId
+    )
+      throw Error('A seleção mudou. Abra novamente o Atlas quando quiser retomar.');
+    open({ territory: g.id });
+    return `Vilas · ${g.nome} · ${g.projetos.length} ${g.projetos.length === 1 ? 'projeto' : 'projetos'}`;
+  }
+  only(args, ['projectIds']);
+  const ids = Array.isArray(args.projectIds) ? [...new Set(args.projectIds)] : [];
+  const chosen = ids.map((id) => projects.find((p) => p.id === id));
+  if (ids.length < 2 || ids.length > 12 || chosen.some((p) => !p))
+    throw Error('Escolha de 2 a 12 projetos deste escopo.');
+  open({ group: ids as string[] });
+  return `Vilas · ${ids.length} projetos · ${chosen.map((p) => p!.name).join(', ')}`;
+}
+
+/** Troca o tema de um território. Só roda depois da confirmação da pessoa; devolve o que falta para desfazer. */
+export async function executeAtlasTheme(
+  args: Args,
+  data: BordoDataset,
+  scope: string[],
+  undoing: boolean,
+  onUndo?: (args: Args) => void,
+) {
+  only(args, undoing ? ['territory', 'theme', 'expected'] : ['territory', 'projectId', 'theme']);
+  const theme = achaTema(args.theme);
+  const projects = visible(data, scope);
+  const show = (territory?: string) =>
+    focusAtlas({ id: '', at: null, allowed: [], impact: false, vilas: true, territory });
+  let map = mapaNaTela();
+  if (!map) {
+    show();
+    useBordoStore.getState().navigate('atlas');
+    map = await esperaMapa();
+  }
+  const g =
+    args.projectId !== undefined
+      ? map.territorios.find((t) => t.projetos.includes(args.projectId as string))
+      : achaTerritorio(map, args.territory);
+  if (!g) throw Error('Esse projeto não está em um território com tema.');
+  if (!g.projetos.some((id) => projects.some((p) => p.id === id)))
+    throw Error('Esse território não tem projetos neste escopo.');
+  const saved = () => (useBordoStore.getState().dataset as RealDataset).atlasThemes?.[g.id] ?? null;
+  const before = saved();
+  if (undoing && before !== achaTema(args.expected))
+    throw Error('O tema mudou depois desta ação. Troque pelo mapa ou peça de novo.');
+  if (before === theme) {
+    show(g.id);
+    return `${g.nome} já está com o tema ${nomeDoTema(theme)}.`;
+  }
+  await saveAtlasChoice('atlasThemes', g.id, theme);
+  if (saved() !== theme) throw Error('O Bordo não confirmou o tema.');
+  onUndo?.({ territory: g.id, theme: before ?? 'automatico', expected: theme ?? 'automatico' });
+  show(g.id);
+  return `${g.nome} · tema ${nomeDoTema(theme)}`;
+}
+
 export async function executeAtlasAction(
   { op, args }: { op: string; args: Record<string, unknown> },
   data: BordoDataset,
   scope: string[],
 ) {
+  if (op === 'focusAtlas' && (args.projectIds !== undefined || args.territory !== undefined))
+    return focusMany(args, data, scope);
   const initial = useBordoStore.getState();
-  const projects = data.projects.filter((p) => !p.private && (!scope.length || scope.includes(p.id)));
+  const projects = visible(data, scope);
   const projectIds = new Set(projects.map((p) => p.id));
   const tasks = data.tasks.filter((t) => t.projectId && projectIds.has(t.projectId));
   const identity = new Map<string, string>(),
@@ -81,7 +176,8 @@ export async function executeAtlasAction(
     const header = (day ?? 'Hoje') + ' · ' + status;
     if (!names.has(id as string)) return header + ' · Item ausente neste recorte.';
     if (op === 'focusAtlas' && compare === undefined) return header + ' · ' + names.get(id as string);
-    const impact = impactPaths(id as string, edges, new Set(names.keys()));
+    const inside = tasks.filter((t) => t.projectId === id && names.has(t.id)).map((t) => t.id);
+    const impact = impactOf(id as string, inside, edges, new Set(names.keys()));
     return header + '\n' + impactReport(impact, (key) => names.get(key) ?? key);
   }
   const primary = await read(at);
@@ -95,7 +191,7 @@ export async function executeAtlasAction(
     store.assistantOpen !== initial.assistantOpen ||
     store.activeSessionUid !== initial.activeSessionUid ||
     store.assistantContext !== initial.assistantContext ||
-    store.busyRooms.some(id=>!initial.busyRooms.includes(id)) ||
+    store.busyRooms.some((id) => !initial.busyRooms.includes(id)) ||
     store.assistantRoom.projectIds !== initial.assistantRoom.projectIds ||
     store.focusedTaskId !== initial.focusedTaskId
   )

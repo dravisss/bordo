@@ -1,10 +1,10 @@
 /** Estado do Atlas na URL (`/atlas#entity=…&view=list`): deep links compartilháveis, sem router novo. */
 
-export type AtlasView = 'map' | 'topo' | 'list' | 'lanes';
+export type AtlasView = 'map' | 'vilas' | 'topo' | 'list' | 'lanes';
 export type Lens = 'eco' | 'work' | 'theme' | 'hist';
 export type Shortcut = 'late' | 'doing' | 'stalled' | 'new';
 
-export const VIEWS: readonly AtlasView[] = ['map', 'topo', 'list', 'lanes'];
+export const VIEWS: readonly AtlasView[] = ['map', 'vilas', 'topo', 'list', 'lanes'];
 export const LENSES: readonly Lens[] = ['eco', 'work', 'theme', 'hist'];
 export const SHORTCUTS: readonly Shortcut[] = ['late', 'doing', 'stalled', 'new'];
 

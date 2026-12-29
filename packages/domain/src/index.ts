@@ -281,6 +281,8 @@ export interface WorkProposal {
   createdTaskId?:string;
   afterVersion?:string;
   reversed?:boolean;
+  /** O que a ação precisa para voltar atrás, quando ela sabe. */
+  undo?:Record<string,unknown>;
   op:string;
   args:Record<string,unknown>;
   id:string;

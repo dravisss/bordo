@@ -2,6 +2,10 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUpRight,
   Brain,
+  Ellipsis,
+  History,
+  ListFilter,
+  X,
   Network,
   Compass,
   GitCommitHorizontal,
@@ -9,9 +13,10 @@ import {
   MessageSquare,
   Mountain,
   Search,
+  Trees,
 } from 'lucide-react';
-import type { MemoryEdge, MemoryFact, ProcessInfo, Project, SessionRecord, TaskItem } from '@bordo/domain';
-import { AgentBadge, Badge, Button, Frame, PillFilter, cx } from '@bordo/ui';
+import type { DeliverableItem, EnvironmentSnapshot, MemoryEdge, MemoryFact, ProcessInfo, Project, SessionRecord, TaskItem } from '@bordo/domain';
+import { AgentBadge, Badge, BordoPopover, Button, Frame, PillFilter, cx } from '@bordo/ui';
 import { buildGraph, type ActivityEvent, type Point } from './original/graph';
 import type {
   ActivityResult,
@@ -23,16 +28,21 @@ import type {
 } from './original/types';
 import { Universe } from './Universe';
 import { AtlasTopography } from './AtlasTopography';
+import { AtlasVilas } from './AtlasVilas';
+import { FLUTUA, type Gaveta } from './vilas/estilo';
+import type { Dentro } from './vilas/Interior';
+import type { GuardaTerritorio } from './vilas/territorio';
 import { AtlasMap } from './original/AtlasMap';
 import { AtlasList } from './original/AtlasList';
 import { AtlasLanes } from './original/AtlasLanes';
 import { AtlasDock } from './original/AtlasDock';
 import { hasFilters, indexGraph, type Filters } from './original/model';
 import { LENSES, SHORTCUTS, type AtlasView, type Lens, type Shortcut } from './original/state';
-import { WINDOWS, parseDay, playbackFrames } from './original/time';
+import { WINDOWS, parseDay, playbackFrames, shortDay } from './original/time';
 import './original/atlas.css';
 import { AtlasEditor, verbs } from './AtlasEditor';
-import { type AtlasComparison, impactPaths, markAtlasDay, observeAtlas, relationsChanged } from './impact';
+import { impactoNoMapa } from './vilas/impacto';
+import { type AtlasComparison, impactOf, markAtlasDay, observeAtlas, relationsChanged } from './impact';
 import { useAtlasApi, type AtlasRequest } from './atlasApi';
 import { readMemoryFocus, resolveMemorySession, type MemoryFocus } from './memoryFocus';
 import { useTopicLayer, type NeighborRequest } from './TopicConnections';
@@ -81,6 +91,9 @@ function savePositions(map: Map<string, Point>) {
   }
 }
 
+/** Última vista aberta, para um pedido da conversa voltar a ela. */
+let lastView: string = 'map';
+
 export function AtlasWorkspace({
   projects,
   tasks,
@@ -99,6 +112,14 @@ export function AtlasWorkspace({
   onUniverse, readRecovered,
   onAtlasRequest,
   onOpenTask,
+  deliverables,
+  territories,
+  themes,
+  onTerritory,
+  onTheme,
+  onAgents,
+  environment,
+  inside,
 }: {
   projects: Project[];
   tasks: TaskItem[];
@@ -118,10 +139,22 @@ export function AtlasWorkspace({
   onUniverse?: () => Promise<unknown>;
   onAtlasRequest?: AtlasRequest;
   onOpenTask?: (taskId: string) => void;
+  deliverables?: DeliverableItem[];
+  /** Território escolhido por projeto e tema escolhido por território. */
+  territories?: Record<string, string>;
+  themes?: Record<string, string>;
+  onTerritory?: GuardaTerritorio;
+  onTheme?: (territorio: string, tema: string | null) => Promise<void>;
+  /** O que cada agente faz agora, para o mapa de vilas. */
+  onAgents?: () => Promise<unknown>;
+  environment?: EnvironmentSnapshot;
+  /** Painéis do Bordo para a vila por dentro. */
+  inside?: Dentro;
 }) {
   const sessions = useMemo(() => catalog.filter(s => !s.archived && (!s.memoryKind || s.memoryKind === 'work')), [catalog]);
   const [global, setGlobal] = useState(false);
   const [view, setView] = useState<AtlasView>('map');
+  useEffect(() => void (lastView = view), [view]);
   const [lens, setLens] = useState<Lens>('eco');
   const [entity, setEntity] = useState<string | null>(selectedProjectId ?? null);
   const [edgeId, setEdgeId] = useState<string | null>(null);
@@ -134,10 +167,26 @@ export function AtlasWorkspace({
   const [playing, setPlaying] = useState(false);
   const [q, setQ] = useState('');
   const [showInspector, setShowInspector] = useState(false);
+  // --- nas vilas o mundo ocupa a tela: um painel por vez, sempre por cima
+  const imerso = view === 'vilas' && !global;
+  const [gaveta, setGaveta] = useState<Gaveta>(null);
+  const [dentroDaVila, setDentroDaVila] = useState(false);
+  // o menu de filtros sai da barra: só ele sabe se a busca coube lá em cima
+  const barra = useRef<HTMLDivElement>(null);
+  const [semBusca, setSemBusca] = useState(false);
+  const abreGaveta = (g: Gaveta) => {
+    setGaveta(g);
+    setShowInspector(false);
+    setEditor(null);
+  };
+  useEffect(() => {
+    if (showInspector) setGaveta(null);
+  }, [showInspector]);
   const api = useAtlasApi(onAtlasRequest, projects, tasks, atDay, playing);
   const [editor, setEditor] = useState<'tags' | 'relations' | null>(null);
   const [comparison,setComparison] = useState<AtlasComparison>();
   const [impactScope,setImpactScope] = useState<Set<string>>();
+  const [group, setGroup] = useState<string[] | null>(null);
   const [recoveredFocus, setRecoveredFocus] = useState<MemoryFocus>();
   const [evidence, setEvidence] = useState<MemoryFocus>();
   const [missingEvidence, setMissingEvidence] = useState(false);
@@ -148,20 +197,27 @@ export function AtlasWorkspace({
     setEvidence(undefined);
     setMissingEvidence(false);
     setPlaying(false);
-    setGlobal(false); setView('map');
-    setLens('work');
-    setEntity(request.id);
+    setGlobal(false);
+    // quem estava nas vilas continua nelas; vários projetos e territórios só existem lá
+    const vilas = !!request.vilas || lastView === 'vilas';
+    setView(vilas ? 'vilas' : 'map');
+    setLens(vilas ? 'eco' : 'work');
+    const wide = !!request.group || !!request.territory;
+    setGroup(request.group ?? null);
+    setEntity(wide ? null : request.id);
     setEdgeId(null);
-    setFocus(null);
+    setFocus(request.territory ?? null);
     setQ('');
     setTagFilter('');
     setShortcut(null);
     setStatusFilter('all');
     setEditor(null);
-    setShowInspector(true);
+    // nas vilas o cartão basta; a ficha só abre se houver algo a explicar
+    setShowInspector(!wide && (!vilas || !!request.impact || !!request.comparison));
+    setGaveta(null);
     setComparison(request.comparison);
     setImpactScope(request.impact ? new Set(request.allowed) : undefined);
-    presentSelection.current = request.at ? {entity:request.id,edge:null,focus:null} : undefined;
+    presentSelection.current = request.at && !wide ? {entity:request.id,edge:null,focus:null} : undefined;
     setAtDay(request.at);
   }), []);
   React.useLayoutEffect(() => {
@@ -305,6 +361,15 @@ export function AtlasWorkspace({
     return { coreProjects, coreTasks, coreRelations, lastActivity, recentEvents };
   }, [projects, tasks, sessions, memoryEdges, api.relations]);
 
+  const chosen = useMemo(() => new Map(Object.entries(territories ?? {})), [territories]);
+  // quem muda de território perde a posição antiga e entra na ilha nova do mapa plano
+  const settled = useRef(chosen);
+  if (settled.current !== chosen) {
+    for (const id of new Set([...settled.current.keys(), ...chosen.keys()]))
+      if (settled.current.get(id) !== chosen.get(id)) positionsRef.current.delete(id);
+    settled.current = chosen;
+  }
+
   const currentGraph: GraphResult = useMemo(() => {
     const now = new Date();
     const built = buildGraph({
@@ -315,6 +380,7 @@ export function AtlasWorkspace({
       last_activity: coreData.lastActivity,
       recent_events: coreData.recentEvents,
       positions: positionsRef.current,
+      territories: chosen,
       now,
       today: now.toISOString().slice(0, 10),
       options: { tasks: 'open' },
@@ -326,7 +392,7 @@ export function AtlasWorkspace({
       savePositions(positionsRef.current);
     }
     return built;
-  }, [coreData, declared]);
+  }, [coreData, declared, chosen]);
 
   const graph: GraphResult = useMemo(() => {
     if (!atDay) return currentGraph;
@@ -463,8 +529,13 @@ export function AtlasWorkspace({
   const selectedNode = entity ? (idx.nodes.get(entity) ?? null) : null;
   const impact = useMemo(() => {
     if (!entity || !impactScope?.has(entity) || !idx.nodes.has(entity)) return undefined;
-    return impactPaths(entity,graph.edges,impactScope);
+    const inside = graph.nodes.filter((n) => n.project_id === entity && n.id !== entity).map((n) => n.id);
+    return impactOf(entity, inside, graph.edges, impactScope);
   }, [entity,graph,impactScope,idx]);
+  const impactMap = useMemo(
+    () => (impact && entity ? impactoNoMapa(entity, impact, (id) => idx.nodes.get(id)?.project_id ?? idx.nodes.get(id)?.id) : null),
+    [impact, entity, idx],
+  );
   const selectedEdge = edgeId ? (idx.edges.get(edgeId) ?? null) : null;
   const selectedProjectIdResolved = selectedNode?.project_id ?? selectedNode?.id ?? null;
   const selectedProject = selectedProjectIdResolved
@@ -478,7 +549,7 @@ export function AtlasWorkspace({
   const evidenceSession = evidence && resolveMemorySession(evidence, projects, sessions);
   const topicLayer = useTopicLayer(
     JSON.stringify([entity, atDay, view, lens, focus, q, filters, showInspector, editor, playing]),
-    showInspector && !editor && !playing && view === 'map' && selectedNode?.type === 'project'
+    showInspector && !editor && !playing && (view === 'map' || view === 'vilas') && selectedNode?.type === 'project'
       ? selectedNode.id : undefined,
     atDay ? new Date(atDay.slice(0, 10) + 'T23:59:59.999').toISOString() : undefined,
     graph, projects, sessions, onNeighbors, onOpenSession,
@@ -490,8 +561,172 @@ export function AtlasWorkspace({
     }
   }, [evidence, evidenceSession]);
 
+  const vistas = (
+          <div role="group" aria-label="Vista" className="inline-flex rounded-[5px] border border-line-control bg-paper p-0.5">
+            {(
+              [
+                ['map', 'Mapa', Compass],
+                ['vilas', 'Vilas', Trees],
+                ['topo', 'Topografia', Mountain],
+                ['universe', 'Grafo', Network],
+                ['list', 'Lista', List],
+                ['lanes', 'Linhas', GitCommitHorizontal],
+              ] as const
+            ).map(([v, label, Icon]) => (
+              <button
+                key={v}
+                type="button"
+                aria-pressed={global ? v === 'universe' : view === v}
+                onClick={() => {
+                  setRecoveredFocus(undefined); setGlobal(v === 'universe');
+                  if (v === 'universe') setPlaying(false);
+                  else setView(v);
+                }}
+                className={cx(
+                  'inline-flex items-center gap-1.5 px-2 @min-[860px]:px-2.5 py-1 rounded-[4px] text-[12.5px] font-medium cursor-pointer transition-colors',
+                  (global ? v === 'universe' : view === v) ? 'bg-moss text-white' : 'text-ink-soft hover:text-ink',
+                )}
+              >
+                <Icon className="hidden @min-[860px]:block w-3.5 h-3.5" />
+                {label}
+              </button>
+            ))}
+          </div>
+  );
+  const lentes = (
+            <div role="group" aria-label="Lente" className="flex gap-0.5">
+              {LENSES.map((l) => (
+                <button
+                  key={l}
+                  type="button"
+                  aria-pressed={lens === l}
+                  title={LENS_QUESTION[l]}
+                  onClick={() => {
+                    setLens(l);
+                    // nas vilas, a lente escolhe a aba da lista: ela precisa estar à vista
+                    if (view === 'vilas') abreGaveta('lista');
+                  }}
+                  className="px-2 py-1 rounded-[4px] text-[12.5px] text-ink-quiet hover:text-ink cursor-pointer aria-pressed:bg-moss-wash aria-pressed:text-moss-text aria-pressed:font-medium"
+                >
+                  {LENS_LABEL[l]}
+                </button>
+              ))}
+            </div>
+  );
+  const atalhos = (
+    <>
+            {SHORTCUTS.map((sc) => (
+              <button
+                key={sc}
+                type="button"
+                aria-pressed={shortcut === sc}
+                title={`Filtrar: ${SHORTCUT_LABEL[sc]}`}
+                onClick={() => setShortcut((cur) => (cur === sc ? null : sc))}
+                className="px-2 py-0.5 rounded-full border border-line-control text-[12px] text-ink-soft hover:text-ink hover:bg-paper-hover cursor-pointer aria-pressed:bg-moss aria-pressed:border-moss aria-pressed:text-white"
+              >
+                {SHORTCUT_LABEL[sc]}
+              </button>
+            ))}
+            {hasFilters(filters) && (
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  setStatusFilter('all');
+                  setShortcut(null);
+                  setTagFilter('');
+                }}
+              >
+                Limpar filtros
+              </Button>
+            )}
+    </>
+  );
+  const busca = (
+          <div className="relative">
+            <Search className="w-3.5 h-3.5 text-muted absolute left-2.5 top-1/2 -translate-y-1/2" />
+            <input
+              type="search"
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              placeholder="Buscar…"
+              aria-label="Buscar no Atlas"
+              className="pl-8 pr-2 py-1 text-[12.5px] bg-paper border border-line-input rounded-[5px] text-ink w-32 @min-[860px]:w-56"
+            />
+          </div>
+  );
+  const tempo = (
+    <>
+          {atDay && (
+            <div className="flex items-center gap-2 justify-between px-3 py-1.5 border-t border-line text-xs text-ink-quiet">
+              <span role="status">
+                {api.historical
+                  ? graph.meta.approximate ? 'Reconstrução aproximada da API' : 'Histórico da API · apenas registros do Bordo'
+                  : api.loadingDay
+                    ? 'Consultando histórico…'
+                    : playing
+                      ? 'Prévia local · pause para consultar o histórico'
+                      : 'Estimativa local · histórico da API indisponível'}{' '}
+                · Somente leitura
+              </span>
+              <Button
+                size="sm"
+                onClick={() => {
+                  setAtDay(null);
+                  setPlaying(false);
+                }}
+              >
+                Voltar a hoje
+              </Button>
+            </div>
+          )}
+          <AtlasDock
+            activity={activity}
+            at={atDay}
+            win={winIdx}
+            playing={playing}
+            approximate={graph.meta.approximate}
+            onAt={(next) => {
+              setPlaying(false);
+              setEditor(null);
+              setAtDay(next);
+            }}
+            onWin={setWinIdx}
+            onPlay={() => {
+              setEditor(null);
+              setPlaying((p) => !p);
+            }}
+          />
+    </>
+  );
+  useEffect(() => {
+    if (!imerso || dentroDaVila) return;
+    // Esc fecha o que está por cima, uma coisa por vez, até sobrar só o mundo
+    const tecla = (e: KeyboardEvent) => {
+      const alvo = e.target as HTMLElement | null;
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      if (alvo?.closest?.('input,textarea,select,[contenteditable=true],[role=dialog],[data-bordo-assistant]')) return;
+      if (document.querySelector('[role=dialog]')) return;
+      if (showInspector) abreGaveta(null);
+      else if (gaveta) setGaveta(null);
+      else if (entity) setEntity(null);
+    };
+    window.addEventListener('keydown', tecla);
+    return () => window.removeEventListener('keydown', tecla);
+  }, [imerso, dentroDaVila, showInspector, gaveta, entity]);
+  const recortes = Number(hasFilters(filters));
+  const menu =
+    'flex w-full items-center gap-2 rounded-[5px] px-2 py-1.5 text-left text-[13px] text-ink cursor-pointer hover:bg-paper-hover';
+
   return (
-    <div data-bordo-memory-ready="true" className="bordo-atlas flex flex-col gap-3 h-full min-h-[565px]">
+    <div
+      data-bordo-memory-ready="true"
+      className={cx(
+        'bordo-atlas flex flex-col min-h-[565px]',
+        // nas vilas o mundo encosta nas bordas da janela, por cima do respiro da página
+        imerso ? 'relative -m-5 h-[calc(100%+2.5rem)] overflow-hidden' : 'gap-3 h-full',
+      )}
+    >
       {(missingEvidence || (evidence && !evidenceSession)) && (
         <div role="status" className="flex items-center justify-between gap-2 text-xs text-ink-soft">
           A fonte não está disponível no acervo atual. Confira o acesso e a sessão de origem.
@@ -502,15 +737,71 @@ export function AtlasWorkspace({
         </div>
       )}
       {/* Cabeçalho com o Design System Bordo + controles originais do Atlas */}
-      <div className="flex flex-wrap items-center justify-between gap-3 bg-card border border-line rounded-[8px] px-4 py-3">
-        <div className={cx("min-w-0 w-full",global && "flex items-center flex-wrap justify-between gap-2")}>
+      {imerso && !dentroDaVila && (
+        <div ref={barra} className="@container absolute inset-x-3 top-3 z-20 pointer-events-none">
+          <div className="flex items-center justify-between gap-2 [&>*]:pointer-events-auto">
+            <div data-vilas-painel className={cx(FLUTUA, 'flex h-10 items-center gap-3 pl-3.5 pr-1')}>
+              <h1 className="m-0 hidden font-editorial text-[19px] leading-none text-ink @min-[640px]:block">Atlas</h1>
+              {vistas}
+            </div>
+            <div data-vilas-painel className={cx(FLUTUA, 'flex h-10 items-center gap-1 px-1')}>
+              <div className="hidden @min-[760px]:block">{busca}</div>
+              <BordoPopover.Root onOpenChange={() => setSemBusca((barra.current?.clientWidth ?? 0) < 760)}>
+                <BordoPopover.Trigger asChild>
+                  <Button size="sm" variant="ghost" aria-label="Filtrar">
+                    <ListFilter className="w-3.5 h-3.5" />
+                    <span className="hidden @min-[980px]:inline">Filtrar</span>
+                    {recortes > 0 && <i className="h-1.5 w-1.5 rounded-full bg-terracotta" title="Há filtros ligados" />}
+                  </Button>
+                </BordoPopover.Trigger>
+                <BordoPopover.Portal>
+                  <BordoPopover.Content align="end" sideOffset={10} className="z-50 w-[320px] rounded-[10px] border border-line bg-card p-4">
+                    {semBusca && <div className="mb-3">{busca}</div>}
+                    <p className="m-0 mb-1.5 text-[12px] text-ink-quiet">O que acompanhar</p>
+                    {lentes}
+                    <p className="m-0 mb-1.5 mt-4 text-[12px] text-ink-quiet">Mostrar só projetos</p>
+                    <div className="flex flex-wrap items-center gap-1.5">{atalhos}</div>
+                  </BordoPopover.Content>
+                </BordoPopover.Portal>
+              </BordoPopover.Root>
+              <BordoPopover.Root>
+                <BordoPopover.Trigger asChild>
+                  <Button size="sm" variant="ghost" aria-label="Mais do Atlas" title="Mais do Atlas">
+                    <Ellipsis className="w-4 h-4" />
+                  </Button>
+                </BordoPopover.Trigger>
+                <BordoPopover.Portal>
+                  <BordoPopover.Content align="end" sideOffset={10} className="z-50 w-[210px] rounded-[10px] border border-line bg-card p-1.5">
+                    <BordoPopover.Close asChild>
+                      <button type="button" className={menu} onClick={() => { setEditor(null); setShowInspector(true); }}>Ficha do Atlas</button>
+                    </BordoPopover.Close>
+                    {onAtlasRequest && !atDay && (
+                      <>
+                        <BordoPopover.Close asChild>
+                          <button type="button" className={menu} onClick={() => manage('relations')}>Editar relações</button>
+                        </BordoPopover.Close>
+                        <BordoPopover.Close asChild>
+                          <button type="button" className={menu} onClick={() => manage('tags')}>Editar constelações</button>
+                        </BordoPopover.Close>
+                      </>
+                    )}
+                  </BordoPopover.Content>
+                </BordoPopover.Portal>
+              </BordoPopover.Root>
+            </div>
+          </div>
+        </div>
+      )}
+      {!imerso && <div className="flex flex-wrap items-center justify-between gap-3 bg-card border border-line rounded-[8px] px-3 py-2">
+        <div className={cx("@container min-w-0 w-full",global && "flex items-center flex-wrap justify-between gap-2")}>
           <div className="flex flex-wrap items-center gap-2.5">
-            <h1 className="font-editorial text-[24px] leading-none text-ink m-0">Atlas</h1>
-            <span className="text-[13px] text-ink-lede font-editorial">{global ? 'Como os projetos se conectam hoje?' : LENS_QUESTION[lens]}</span>
+            <h1 className="font-editorial text-[22px] leading-none text-ink m-0">Atlas</h1>
+            <span className="hidden @min-[1080px]:inline text-[13px] text-ink-quiet font-editorial">{global ? 'Como os projetos se conectam hoje?' : LENS_QUESTION[lens]}</span>
+          {vistas}
             {!global && <div className="ml-auto flex items-center flex-wrap gap-1.5">            <button
               type="button"
               aria-pressed={showInspector && !editor}
-              className="text-xs px-2 py-1 rounded border border-line hover:bg-paper-hover cursor-pointer"
+              className="text-xs px-2 h-7 rounded-[5px] border border-line-control hover:bg-paper-hover cursor-pointer"
               onClick={() => {
                 setEditor(null);
                 setShowInspector((v) => !!editor || !v);
@@ -540,82 +831,18 @@ export function AtlasWorkspace({
             )}
 </div>}
           </div>
-          <div className={cx("flex flex-wrap items-center gap-1.5", !global && "mt-2")}>
+          <div className={cx("flex flex-wrap items-center gap-1.5", !global && "mt-1.5")}>
             {!global && <>
-            {LENSES.map((l) => (
-              <PillFilter key={l} active={lens === l} onClick={() => setLens(l)}>
-                {LENS_LABEL[l]}
-              </PillFilter>
-            ))}
-            <span className="text-xs ml-2 pl-3 border-l border-line text-ink-quiet">Filtrar</span>
-            {SHORTCUTS.map((sc) => (
-              <PillFilter
-                key={sc}
-                active={shortcut === sc}
-                onClick={() => setShortcut((cur) => (cur === sc ? null : sc))}
-              >
-                {SHORTCUT_LABEL[sc]}
-              </PillFilter>
-            ))}
-            {hasFilters(filters) && (
-              <Button
-                size="sm"
-                variant="ghost"
-                onClick={() => {
-                  setStatusFilter('all');
-                  setShortcut(null);
-                  setTagFilter('');
-                }}
-              >
-                Limpar filtros
-              </Button>
-            )}
+            {lentes}
+            <span className="self-stretch w-px bg-line mx-1" aria-hidden="true" />
+            {atalhos}
             </>}
         <div className="flex flex-wrap items-center gap-2 ml-auto">
-          {!global && <div className="relative">
-            <Search className="w-3.5 h-3.5 text-muted absolute left-2.5 top-1/2 -translate-y-1/2" />
-            <input
-              type="search"
-              value={q}
-              onChange={(e) => setQ(e.target.value)}
-              placeholder="Buscar no Atlas…"
-              aria-label="Buscar no Atlas"
-              className="pl-8 pr-3 py-1.5 text-[13px] bg-paper border border-line-input rounded-[5px] text-ink w-48"
-            />
-          </div>}
-          <div className="inline-flex rounded-[5px] border border-line-control bg-paper p-0.5">
-            {(
-              [
-                ['map', 'Mapa', Compass],
-                ['topo', 'Topografia', Mountain],
-                ['universe', 'Grafo', Network],
-                ['list', 'Lista', List],
-                ['lanes', 'Linhas', GitCommitHorizontal],
-              ] as const
-            ).map(([v, label, Icon]) => (
-              <button
-                key={v}
-                type="button"
-                aria-pressed={global ? v === 'universe' : view === v}
-                onClick={() => {
-                  setRecoveredFocus(undefined); setGlobal(v === 'universe');
-                  if (v === 'universe') setPlaying(false);
-                  else setView(v);
-                }}
-                className={cx(
-                  'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[4px] text-[12.5px] font-medium cursor-pointer transition-colors',
-                  (global ? v === 'universe' : view === v) ? 'bg-moss text-white' : 'text-ink-soft hover:text-ink',
-                )}
-              >
-                <Icon className="w-3.5 h-3.5" />
-                {label}
-              </button>
-            ))}
-          </div>
+          {!global && busca}
         </div>
           </div>
         </div>
-      </div>
+      </div>}
 
       {global && (
         <Universe
@@ -640,7 +867,7 @@ export function AtlasWorkspace({
       )}
       {/* Palco original do Atlas + Ficha 360° integrada */}
       <div inert={global || undefined} style={global ? {position:"absolute", visibility:"hidden",pointerEvents:"none",inset:0} : undefined} className="atlas-split flex gap-3 flex-1 min-h-[540px]">
-        <div className="bg-card border border-line rounded-[8px] flex-1 flex flex-col overflow-hidden min-h-[520px] min-w-0">
+        <div className={cx('flex-1 flex flex-col overflow-hidden min-h-[520px] min-w-0', imerso ? 'relative' : 'bg-card border border-line rounded-[8px]')}>
           <div className="flex-1 min-h-[440px] flex flex-col relative">
             {view === 'map' && (
               <AtlasMap
@@ -667,6 +894,82 @@ export function AtlasWorkspace({
                   setEntity(null);
                 }}
                 onFocus={setFocus}
+              />
+            )}
+            {view === 'vilas' && (
+              <AtlasVilas
+                graph={currentGraph}
+                dia={graph}
+                corte={atDay ? Date.parse(`${atDay.slice(0, 10)}T23:59:59.999`) / 1000 : null}
+                tocando={playing}
+                relations={coreData.coreRelations}
+                memoryEdges={memoryEdges}
+                consulta={topicLayer.active ? topicLayer.projected.edges.filter((e) => e.type === 'tema_em_comum') : undefined}
+                grupo={group}
+                impacto={impactMap}
+                aoLimpar={() => {
+                  setGroup(null);
+                  setImpactScope(undefined);
+                  setComparison(undefined);
+                }}
+                onUniverse={onUniverse}
+                onEdge={(id) => {
+                  setEdgeId(id);
+                  setShowInspector(true);
+                  setEditor(null);
+                  setEntity(null);
+                }}
+                onGraph={(id) => {
+                  setRecoveredFocus(undefined);
+                  setPlaying(false);
+                  if (id) setEntity(id);
+                  setGlobal(true);
+                }}
+                projects={projects}
+                sessions={sessions}
+                catalog={catalog}
+                tasks={tasks}
+                memoryFacts={memoryFacts}
+                deliverables={deliverables}
+                processes={processes}
+                environment={environment}
+                dentro={inside}
+                aoEntrar={(id) => {
+                  setDentroDaVila(!!id);
+                  abreGaveta(null);
+                }}
+                gaveta={gaveta}
+                aoGaveta={abreGaveta}
+                coberto={showInspector}
+                acoes={{
+                  projeto: onOpenProject,
+                  conversa: onOpenChat,
+                  ficha: () => setShowInspector(true),
+                  relacionar:
+                    onAtlasRequest && !atDay && api.entities.some((e) => e.local === entity)
+                      ? () => manage('relations')
+                      : undefined,
+                }}
+                lens={lens}
+                entity={entity}
+                focus={focus}
+                filters={filters}
+                hits={hits}
+                territorios={territories}
+                temas={themes}
+                onEntity={(id) => {
+                  // o cartão sobre o mapa faz o papel da ficha
+                  setEntity(id);
+                  setEdgeId(null);
+                  abreGaveta(null);
+                }}
+                onFocus={setFocus}
+                onAgents={onAgents}
+                onTerritory={onTerritory}
+                onTheme={onTheme}
+                onOpenSession={onOpenSession}
+                onOpenTask={onOpenTask}
+                onAtlasRequest={onAtlasRequest}
               />
             )}
             {view === 'topo' && (
@@ -756,51 +1059,49 @@ export function AtlasWorkspace({
             )}
           </div>
 
-          {atDay && (
-            <div className="flex items-center gap-2 justify-between px-3 py-1.5 border-t border-line text-xs text-ink-quiet">
-              <span role="status">
-                {api.historical
-                  ? graph.meta.approximate ? 'Reconstrução aproximada da API' : 'Histórico da API · apenas registros do Bordo'
-                  : api.loadingDay
-                    ? 'Consultando histórico…'
-                    : playing
-                      ? 'Prévia local · pause para consultar o histórico'
-                      : 'Estimativa local · histórico da API indisponível'}{' '}
-                · Somente leitura
-              </span>
-              <Button
-                size="sm"
-                onClick={() => {
-                  setAtDay(null);
-                  setPlaying(false);
-                }}
+          {!imerso ? (
+            tempo
+          ) : dentroDaVila ? null : gaveta === 'tempo' ? (
+            <div data-vilas-painel className={cx(FLUTUA, 'absolute inset-x-3 bottom-3 z-20 flex items-center overflow-hidden')}>
+              <div className="min-w-0 flex-1">{tempo}</div>
+              <button
+                type="button"
+                aria-label="Fechar a linha do tempo"
+                onClick={() => setGaveta(null)}
+                className="mr-2 rounded-[4px] p-1 text-ink-quiet hover:bg-paper-hover hover:text-ink cursor-pointer"
               >
-                Voltar a hoje
-              </Button>
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          ) : (
+            <div data-vilas-painel className={cx(FLUTUA, 'absolute bottom-3 left-3 z-20 flex h-9 items-center overflow-hidden text-[13px]', atDay && 'border-terracotta')}>
+              <button
+                type="button"
+                data-abre="tempo"
+                title="Abrir a linha do tempo"
+                onClick={() => abreGaveta('tempo')}
+                className="inline-flex h-full items-center gap-2 px-3 font-medium text-ink cursor-pointer hover:bg-paper-hover"
+              >
+                <History className="w-3.5 h-3.5 text-ink-quiet" />
+                {atDay ? shortDay(atDay) : 'Hoje'}
+              </button>
+              {atDay && (
+                <button
+                  type="button"
+                  onClick={() => { setAtDay(null); setPlaying(false); }}
+                  className="h-full border-l border-line px-3 text-moss-text cursor-pointer hover:bg-paper-hover"
+                >
+                  Voltar a hoje
+                </button>
+              )}
             </div>
           )}
-          <AtlasDock
-            activity={activity}
-            at={atDay}
-            win={winIdx}
-            playing={playing}
-            approximate={graph.meta.approximate}
-            onAt={(next) => {
-              setPlaying(false);
-              setEditor(null);
-              setAtDay(next);
-            }}
-            onWin={setWinIdx}
-            onPlay={() => {
-              setEditor(null);
-              setPlaying((p) => !p);
-            }}
-          />
         </div>
 
         {/* Ficha 360° com camadas operacionais (sessões, ambiente, decisões, relações) */}
-        {showInspector && (
+        {showInspector && !dentroDaVila && (
           <Frame
+            {...(imerso ? { 'data-vilas-painel': '' } : {})}
             key={editor ?? edgeId ?? entity ?? 'overview'}
             title={
               editor === 'relations'
@@ -840,7 +1141,10 @@ export function AtlasWorkspace({
                     ? undefined
                     : 'Selecione um projeto, tarefa ou relação'
             }
-            className="w-[360px] shrink-0 max-w-full overflow-auto [overflow-wrap:anywhere]"
+            className={cx(
+              'max-w-full overflow-auto [overflow-wrap:anywhere]',
+              imerso ? cx(FLUTUA, 'absolute right-3 top-[60px] z-20 max-h-[calc(100%-120px)] w-[380px] max-w-[calc(100%-24px)]') : 'w-[360px] shrink-0',
+            )}
           >
             {!editor && !atDay && evidence && evidenceSession && entity === evidence.projectId && (
               <section key={evidence.sessionId + ':' + evidence.revision} aria-label="Evidência da memória"
@@ -958,7 +1262,7 @@ export function AtlasWorkspace({
                       </div>
                       <div className="rounded-[5px] bg-paper-sunk px-2.5 py-2">
                         <div className="font-semibold text-ink tabular-nums">
-                          {projProcs.reduce((acc, p) => acc + p.rssMiB, 0)} MiB
+                          {Math.round(projProcs.reduce((acc, p) => acc + p.rssMiB, 0))} MiB
                         </div>
                         <div className="text-ink-quiet">RAM ativa</div>
                       </div>

@@ -53,7 +53,30 @@ export function impactPaths(entity: string, edges: ImpactEdge[], allowed: Readon
     }
   }
   if (allowed.has(entity)) visit([entity], []);
-  return { paths, inferred: [...inferred].slice(0, 6), clipped };
+  return { paths, inferred: [...inferred].slice(0, 6), signals: [...inferred], clipped };
+}
+export type ImpactResult = ReturnType<typeof impactPaths>;
+
+/** Impacto de um item e do que está dentro dele: um projeto também bloqueia pelas próprias tarefas. */
+export function impactOf(
+  entity: string,
+  inside: string[],
+  edges: ImpactEdge[],
+  allowed: ReadonlySet<string>,
+): ImpactResult {
+  const own = new Set([entity, ...inside]);
+  const all = [...own].map((id) => impactPaths(id, edges, allowed));
+  const key = (p: ImpactPath) => '\n' + p.ids.join('\n');
+  const found = all.flatMap((r) => r.paths);
+  // a cadeia que começa no meio de outra já está contada nela
+  const paths = found.filter((p) => !found.some((q) => q !== p && q.ids.length > p.ids.length && key(q).endsWith(key(p))));
+  const signals = [...new Set(all.flatMap((r) => r.signals))].filter((id) => !own.has(id));
+  return {
+    paths: paths.slice(0, 12),
+    inferred: signals.slice(0, 6),
+    signals,
+    clipped: paths.length > 12 || all.some((r) => r.clipped),
+  };
 }
 
 export function impactReport(result: ReturnType<typeof impactPaths>, name: (id: string) => string) {
@@ -81,7 +104,9 @@ export function atlasDay(value: unknown): string | null {
 }
 
 export type AtlasComparison = { id:string; at:string|null; text:string };
-type Selection = { comparison?: AtlasComparison; id: string; at: string | null; allowed: string[]; impact: boolean };
+type Selection = { comparison?: AtlasComparison; id: string; at: string | null; allowed: string[]; impact: boolean;
+  /** Vários projetos de uma vez, ou um território; os dois só existem nas vilas. */
+  group?: string[]; territory?: string; vilas?: boolean };
 let pending: Selection | undefined;
 let listener: ((selection: Selection) => void) | undefined;
 let activeDay: string | null = null;

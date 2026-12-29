@@ -163,11 +163,18 @@ function Conversation({
                 Escolha um agente ou use @ para montar uma equipe. Em sequência, cada agente recebe as respostas
                 anteriores.
               </p>
-              {[
-                sample,
-                targets.length ? 'Quais decisões ficaram em aberto?' : 'Quais portas estão abertas?',
-                '@Hermes @Codex Revisem as prioridades e apontem os riscos.',
-              ].map((q) => (
+              {(compact && s.view === 'atlas'
+                ? [
+                    'Mostre nas vilas os projetos com tarefas atrasadas.',
+                    targets.length ? 'Mostre o impacto deste projeto no mapa.' : 'Mostre o impacto do projeto selecionado no mapa.',
+                    'Troque o tema de um território para Neve.',
+                  ]
+                : [
+                    sample,
+                    targets.length ? 'Quais decisões ficaram em aberto?' : 'Quais portas estão abertas?',
+                    '@Hermes @Codex Revisem as prioridades e apontem os riscos.',
+                  ]
+              ).map((q) => (
                 <button
                   key={q}
                   type="button"

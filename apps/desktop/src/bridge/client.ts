@@ -49,6 +49,9 @@ export interface RealDatasetPayload extends BordoDataset {
   models?: Partial<AppPreferences['models']>;
   efforts?: Partial<AppPreferences['effort']>;
   drafts?: Record<string, string>;
+  /** Tema escolhido por território e território escolhido por projeto. */
+  atlasThemes?: Record<string, string>;
+  atlasTerritories?: Record<string, string>;
   sidebarConfig?: SidebarConfig;
   density?: AppPreferences['density'];
   apiOnline?: boolean;

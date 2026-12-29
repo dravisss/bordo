@@ -124,3 +124,23 @@ export function eventTime(e: {
   }
   return e.created_at;
 }
+
+/** Começo do mês em que os registros deixam de ser esparsos (3% do total já aconteceu). */
+export function inicioDenso(a: {
+  domain: { start: string; end: string };
+  buckets: ReadonlyArray<{ start: string; count: number }>;
+}): Date {
+  const start = new Date(a.domain.start);
+  const total = a.buckets.reduce((s, b) => s + b.count, 0);
+  let soma = 0;
+  for (const b of a.buckets) {
+    soma += b.count;
+    if (soma < total * 0.03) continue;
+    const d = new Date(b.start);
+    const mes = new Date(d.getFullYear(), d.getMonth(), 1);
+    // um eixo curto demais esconde o contexto: no mínimo três meses
+    const teto = new Date(new Date(a.domain.end).getTime() - 91 * DAY_MS);
+    return new Date(Math.max(start.getTime(), Math.min(mes.getTime(), teto.getTime())));
+  }
+  return start;
+}

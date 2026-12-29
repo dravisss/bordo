@@ -1,5 +1,6 @@
 from pathlib import Path
 import json, sys
+from datetime import datetime, timezone
 from bordo_adapter import ACERVO_PATH
 def run(req):
     db=json.loads(ACERVO_PATH.read_text())
@@ -13,8 +14,14 @@ def run(req):
         rows=[]
         for child in path.iterdir():
             if child.name.startswith('.') or child.is_symlink():continue
-            try: rows.append(dict(path=str(child),name=child.name,isDirectory=child.is_dir(),size=child.stat().st_size))
+            try: row=dict(path=str(child),name=child.name,isDirectory=child.is_dir(),size=child.stat().st_size)
             except OSError: continue
+            if req.get('details'):
+                row['modifiedAt']=datetime.fromtimestamp(child.stat().st_mtime,timezone.utc).isoformat()
+                if row['isDirectory']:
+                    try: row['items']=sum(1 for x in child.iterdir() if not x.name.startswith('.'))
+                    except OSError: row['items']=0
+            rows.append(row)
         return dict(rows=sorted(rows,key=lambda x:(not x['isDirectory'],x['name'].casefold())))
     if path.suffix.lower() not in {'.pdf','.svg','.html','.htm','.png','.jpeg','.jpg','.webp','.gif','.heic','.mov','.mp4','.m4a','.mp3','.wav','.md','.txt','.pptx','.docx','.xlsx','.csv','.json','.rtf','.key','.pages','.ts','.tsx','.py','.css','.js','.yaml','.yml','.zip','.webm','.aac','.tiff','.exr','.avif','.odt','.epub'} or not path.is_file():raise ValueError()
     return dict(path=str(path))

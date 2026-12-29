@@ -52,6 +52,8 @@ export interface GraphInput {
   /** Momento da leitura (para `quiet_days`) e data de referência dos prazos (`YYYY-MM-DD`). */
   now: Date;
   today: string;
+  /** Território escolhido, por projeto. */
+  territories?: ReadonlyMap<string, string>;
   options?: GraphOptions;
   /** Reconstrução histórica (preenche `meta.at/approximate`). */
   history?: { at: Date; approximate: boolean };
@@ -279,6 +281,8 @@ export function assignGroups(
   projects: Project[],
   constellations: GraphConstellation[],
   signals: Map<string, ProjectSignals>,
+  /** Território escolhido pela pessoa; vale mais que a regra automática e não mexe nas tags. */
+  chosen: ReadonlyMap<string, string> = new Map(),
 ): { groups: GraphGroup[]; of: Map<string, string> } {
   const declared = constellations.filter((c) => c.state === 'declared');
   const usable = declared.length > 0 ? declared : constellations;
@@ -290,7 +294,19 @@ export function assignGroups(
   // 1) constelação principal; 2) categoria, contando só quem sobrou (senão nascem ilhas de 1 projeto)
   const leftover: Project[] = [];
   for (const p of projects) {
-    const c = bySize.find((x) => x.members.includes(p.id));
+    const pick = chosen.get(p.id);
+    if (pick?.startsWith('cat:') && pick.length > 4) {
+      of.set(p.id, pick);
+      names.set(pick, { kind: 'category', name: pick.slice(4) });
+      continue;
+    }
+    if (pick === OTHER_GROUP) {
+      of.set(p.id, OTHER_GROUP);
+      names.set(OTHER_GROUP, { kind: 'other', name: 'Outros' });
+      continue;
+    }
+    // uma constelação que deixou de existir volta à regra automática
+    const c = bySize.find((x) => x.tag === pick) ?? bySize.find((x) => x.members.includes(p.id));
     if (c) {
       of.set(p.id, c.tag);
       names.set(c.tag, { kind: 'constellation', name: c.name });
@@ -580,7 +596,7 @@ export function buildGraph(input: GraphInput): BuiltGraph {
   const shownTags = new Set(constellations.map((c) => c.tag));
 
   // ilhas e layout
-  const { groups, of: groupOf } = assignGroups(projects, constellations, signals);
+  const { groups, of: groupOf } = assignGroups(projects, constellations, signals, input.territories);
   const activity = (id: string): number => signals.get(id)?.quiet_days ?? 1e9;
   const fresh = layoutProjects({
     ids: projects.map((p) => p.id),

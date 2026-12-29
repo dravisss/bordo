@@ -212,6 +212,9 @@ def main() -> None:
     elif op == "queryMemory" and req.get("action") in ("memory.query","knowledge.v1","knowledge.signals","knowledge.neighbors","knowledge.universe"):
         from knowledge import invoke
         res = invoke(req)
+    elif op == "queryMemory" and req.get("action") == "atlas.agents":
+        from atlas_agents import agents
+        res = {"ok": True, **agents()}
     elif op == "queryMemory":
         res = query_memory(req)
     elif op == "environment":
