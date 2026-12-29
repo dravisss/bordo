@@ -6,6 +6,12 @@ import memory_vertical as test
 
 class AtlasBridge(test.Bridge):
     selected_uid = None
+    def __init__(self,runtime,scratch):
+        super().__init__(runtime,scratch)
+        folder=Path.home()/'Library/Application Support/BordoNext/intelligence'
+        if os.getenv('ATLAS_LIVE_MEMORY'):
+            for f in ('curator-v1.json','live-memory.json','identity-audit.json','semantic.json'):
+                shutil.copy(folder/f,scratch/f)
     def invoke(self, raw):
         body = json.loads(raw)
         if body.get('op') == 'queryMemory' and body.get('action') == 'knowledge.universe':
@@ -54,6 +60,27 @@ def journey(page,dist,host):
     before=state()
     host.step='grafo'
     btn('Grafo').click()
+    search=page.get_by_placeholder('Pergunte ao Graphiti',exact=False)
+    page.locator('input[placeholder*="Pergunte ao Graphiti"],circle[data-project]').first.wait_for(timeout=45000)
+    if search.count():
+        host.step='grafo · PESCA'
+        search.fill('PESCA APP')
+        page.get_by_text(test.re.compile(r'\[\d+\] PESCA APP$')).first.wait_for()
+        if os.getenv('ATLAS_LIVE_MEMORY'):
+            btn('Saúde').click()
+            page.get_by_text('projetos ativos com fonte',exact=False).first.wait_for(timeout=45000)
+            assert host.data['engine']=='Graphiti / Relate'
+            p=next(p for p in host.projects.values() if p['name']=='PESCA')
+            expected={s['uid'] for s in host.sessions if s['projectId']==p['id'] and s['memoryKind']=='work'}
+            assert len(expected)>=4
+            assert p['id'] in host.data['projects']
+            assert not expected.intersection(s['uid'] for s in host.data['recovered'])
+            assert len(host.data['semantic'])>0
+            assert all(x['project'] in host.projects for link in host.data['semantic'] for x in (link['left'],link['right']))
+            print('Graphiti',len(host.data['projects']),'projects',len(host.data['semantic']),'links')
+        assert not host.errors,host.errors
+        print('OK · mapa, grafo atual, busca e evidência PESCA APP')
+        return
     circles=page.locator('circle[data-project]')
     circles.first.wait_for(timeout=80000)
     ids=circles.evaluate_all('(xs)=>xs.map(x=>x.dataset.project)')

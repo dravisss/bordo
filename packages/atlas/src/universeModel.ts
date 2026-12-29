@@ -92,7 +92,14 @@ export function network(
   );
   const visible = new Set(nodes.map((p) => p.id));
   const live = new Map<string, SessionRecord | undefined>();
-  for (const s of [...sessions,...(data.recovered ?? [])]) if (!s.memoryKind || s.memoryKind === "work") live.set(s.uid, live.has(s.uid) ? undefined : s);
+  // The project sheet and Atlas can carry the same verified record.
+  // Continue rejecting collisions across different identities.
+  const restored = new Map(sessions.filter(s=>s.recovered).map(s=>[s.uid,s]));
+  const additional = (data.recovered ?? []).filter(s=>{
+    const prior=restored.get(s.uid);
+    return !prior || prior.projectId!==s.projectId || prior.tool!==s.tool || prior.id!==s.id;
+  });
+  for (const s of [...sessions,...additional]) if (!s.memoryKind || s.memoryKind === "work") live.set(s.uid, live.has(s.uid) ? undefined : s);
   const rejected = new Set(
     relations
       .filter((r) => r.state === 'rejected')
