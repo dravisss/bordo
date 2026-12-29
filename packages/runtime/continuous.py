@@ -142,6 +142,9 @@ def delta(tool, sid, at, cursor, since):
         if not path:
             return [], cursor, False, False
         return from_file(path, tool, cursor, since)
+    if tool == "Pi":
+        from pi_sessions import delta as pi_delta
+        return pi_delta(sid,cursor,since)
     if tool == "Hermes":
         profile, key = sid.split("/", 1)
         if not re.fullmatch(r"(?:\.hermes|[\w-]+)", profile):
@@ -188,7 +191,7 @@ def passages(uid, items, ordinal):
             continue
         from reflection_filters import private, bad, ban
 
-        no_export = any(rx.search(body) for rx in (private, bad, ban))
+        no_export = uid.startswith("pi:") or any(rx.search(body) for rx in (private, bad, ban))
         mid = digest(uid, position, role, ts, text)
         for i in range(0, len(text), 340):
             quote = text[i : i + 340]
@@ -222,6 +225,8 @@ def extend(uid, tool, sid, at, previous, since):
     if reset:
         prior = [b for b in prior if not b.get("mid")]
     new = passages(uid, items, max((b["ordinal"] for b in prior), default=0))
+    if tool=="Pi":
+        for b in new:b["noExport"]=True
     seen = {(b.get("mid"), b.get("part")) for b in prior}
     return prior + [b for b in new if (b["mid"], b["part"]) not in seen], cursor, more
 

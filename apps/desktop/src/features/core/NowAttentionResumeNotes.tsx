@@ -363,11 +363,11 @@ function _LegacyNowView() {
         </div>
       </div>
       {(() => {
-        const harnessesList = ['Hermes', 'Codex', 'Claude', 'Antigravity'] as const;
+        const harnessesList = ['Hermes', 'Codex', 'Claude', 'Antigravity', 'Pi'] as const;
         const fleet = harnessesList.map((name) => {
           const sessions = dataset.sessions.filter((s) => s.tool === name && !s.archived && (!s.memoryKind || s.memoryKind==='work'));
           const latest = sessions[0];
-          const isRunning = Boolean(busy?.participants.includes(name));
+          const isRunning = name!=='Pi' && Boolean(busy?.participants.includes(name));
           const recent24h = sessions.some(
             (s) => s.updatedAt && Date.parse(s.updatedAt) > Date.now() - 86400000,
           );
@@ -378,7 +378,7 @@ function _LegacyNowView() {
             id: name.toLowerCase(),
             name,
             model:
-              preferences.models[name] ||
+              name==='Pi' ? latest?.model || 'Roam e CLI' : preferences.models[name] ||
               (name === 'Hermes' ? 'deepseek-v4.1-flash' : 'padrão'),
             role: `${sessions.length} sessões`,
             status: (isRunning ? 'running' : recent24h ? 'success' : 'pending') as
@@ -407,6 +407,11 @@ function _LegacyNowView() {
                   key={agent.id}
                   agent={agent}
                   onClick={() => {
+                    if (agent.name==='Pi') {
+                      navigate('sessions');
+                      useBordoStore.setState({sessionFilter:{tool:'Pi',project:'',origin:'',period:''},sessionSearch:''});
+                      return;
+                    }
                     const harness = agent.name as 'Hermes' | 'Codex' | 'Claude' | 'Antigravity';
                     const existing = rooms.find((r) => r.participants.includes(harness));
                     if (existing) {

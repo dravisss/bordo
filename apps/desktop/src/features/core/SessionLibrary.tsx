@@ -29,7 +29,7 @@ const lenses = [
   ['harness', 'Harness'],
   ['topic', 'Assunto'],
 ] as const;
-const tools = ['Codex', 'Claude', 'Antigravity', 'Hermes'];
+const tools = ['Codex', 'Claude', 'Antigravity', 'Hermes', 'Pi'];
 export const topicOf = (s: Session) =>
   s.topics?.[0] || (s.subject && s.subject !== s.tool && s.subject !== s.native
     ? s.subject
@@ -96,10 +96,27 @@ export function SessionsView({ projectId }: { projectId?: string }) {
     useBordoStore.setState({activeSessionUid:null});
     setFilter(f=>({...f,project:all.some(x=>x.projectId===f.project && accepts(x,v))?f.project:'',origin:['child','archive'].includes(f.origin)?'':f.origin}));
   };
+  const piChannels = useMemo(() => {
+    const rows=all.filter(s=>s.tool==='Pi' && !s.child && !s.archived && s.nativeSource!=='pi-preview');
+    return (['desktop','cli'] as const).map(origin=>({
+      origin, count:new Set(rows.filter(s=>s.originKind===origin).map(s=>s.id)).size,
+    }));
+  },[all]);
   const scoped = useMemo(() => {
+    if(scope==='pi'){
+      const seen=new Set<string>();
+      return all.filter(s=>{
+        if(s.tool!=='Pi')return accepts(s,'work');
+        if(s.child || s.archived || s.nativeSource==='pi-preview' ||
+           (s.recovered && !projectId && !filter.project) || seen.has(s.id) ||
+           (filter.project && s.projectId!==filter.project))return false;
+        seen.add(s.id);
+        return true;
+      });
+    }
     const list=all.filter(s=>accepts(s,scope));
     return scope==='ongoing' ? list.sort((a,b)=>(b.memoryScore??0)-(a.memoryScore??0)) : list;
-  }, [all,scope]);
+  }, [all,scope,filter.project,projectId]);
   const now = Date.parse(dataset.generatedAt) || Date.now();
   const sessions = useMemo(
     () =>
@@ -193,8 +210,8 @@ sessionMatches(s,filter,term,now),
       <span className="block text-[12px] text-ink-quiet truncate mt-0.5">
         {s.memoryKind==='review' ? s.memoryReason+' · ' : s.memoryKind && s.memoryKind !== 'work' ? s.memoryLabel + ' · ' : ''}
         {!!s.childUids?.length && s.childUids.length + (s.childUids.length===1 ? ' execução · ' : ' execuções · ')}
-        {s.originKind === 'desktop' ? 'Desktop' : 'CLI'}
-        {s.external ? ' · Externa' : ''}
+        {s.originKind === 'desktop' ? s.tool==='Pi' ? 'Pi Roam' : 'Desktop' : 'CLI'}
+        {s.recovered ? ' · Recuperada' : s.external ? ' · Externa' : ''}
         {s.refs?.length ? ' · ' + s.refs.length + ' arquivos' : ''}
         {s.summary
           ? ' · ' + s.summary.sentence
@@ -286,18 +303,30 @@ sessionMatches(s,filter,term,now),
           <PillFilter key={id} active={scope===id} onClick={()=>changeView(id)}>{label} · {all.filter(x=>accepts(x,id)).length}</PillFilter>)}
         <div className="ml-auto">
           <Filter label="Tipo de atividade" value={scope} options={
-            [['work','Histórico operacional…'],['ongoing','Em andamento'],['favorites','Favoritas'],['review','A conferir'],['automation','Automações'],['execution','Execuções'],['operations','Testes e avulsas'],['all','Histórico completo']]
+            [...(scope==='pi' ? [['pi','Conversas do Pi']] : []),['work','Histórico operacional…'],['ongoing','Em andamento'],['favorites','Favoritas'],['review','A conferir'],['automation','Automações'],['execution','Execuções'],['operations','Testes e avulsas'],['all','Histórico completo']]
               .map(([k,label]):[string,string]=>[k,['work','ongoing','favorites','review'].includes(k)?'Histórico operacional…':label+' · '+all.filter(s=>accepts(s,k)).length])
               .filter(([k])=>!['work','ongoing','favorites','review'].includes(k) || k===scope || (k==='work' && !['ongoing','favorites','review'].includes(scope)))
           } set={changeView}/>
         </div>
       </div>
+      {filter.tool==='Pi' && <div className="flex flex-wrap items-center gap-2 text-xs text-ink-quiet">
+        {piChannels.map(({origin,count})=><PillFilter key={origin}
+          active={scope==='pi' && filter.origin===origin}
+          onClick={()=>{
+            setView('pi');
+            setFocused(null);
+            search('');
+            useBordoStore.setState({activeSessionUid:null});
+            setFilter({...defaults,tool:'Pi',origin});
+          }}>{origin==='desktop'?'Pi Roam':'Pi CLI'} · {count}</PillFilter>)}
+        <span>Inclui testes e avulsas. Subagentes ficam em Execuções.</span>
+      </div>}
       {scope==='review' && <p className="text-xs text-ink-quiet">Abra para decidir onde guardar a conversa. Até lá, ela fica fora da memória dos projetos.</p>}
       {scope==='ongoing' && <p className="text-xs text-ink-quiet">Últimos 7 dias e pendências do mês, priorizando favoritas e decisões.</p>}
       <div className="flex flex-wrap items-center gap-1.5">
 
         {['', ...tools].map((t) => (
-          <PillFilter key={t} active={filter.tool === t} onClick={() => adjust('tool')(t)}>
+          <PillFilter key={t} active={filter.tool === t} onClick={() => { if(scope==='pi' && t!=='Pi'){setView('work');setFilter({...defaults,tool:t});}else adjust('tool')(t); }}>
             {t || 'Todos'} · {t ? scoped.filter((s) => s.tool === t).length : scoped.length}
           </PillFilter>
         ))}
@@ -422,7 +451,7 @@ function Reader({ session: s, close }: { session: Session; close: () => void }) 
     return () => {
       ignore = true;
     };
-  }, [s.uid, s.messages]);
+  }, [s.uid, s.messages, s.updatedAt]);
   const loaded = s.messages ?? transcript;
   const previewOnly = s.tool === 'Antigravity';
   const messages = previewOnly ? loaded?.filter(m=>txt(m.text)!==txt(s.title)) : loaded;
@@ -479,7 +508,7 @@ function Reader({ session: s, close }: { session: Session; close: () => void }) 
         )}
         <Badge>{s.native || (s.originKind === 'desktop' ? 'Desktop' : 'CLI')}</Badge>
         {s.archived && <Badge tone="warn">Arquivada</Badge>}
-        {s.external && <Badge>Externa</Badge>}
+        {s.recovered ? <Badge>Recuperada</Badge> : s.external && <Badge>Externa</Badge>}
       </div>
       {s.memoryLabel && <div className="my-3 border-y border-line-soft py-3 text-xs text-ink-quiet space-y-2">
         <p><strong className="text-ink">{s.memoryLabel}</strong> · {s.memoryReason}</p>
@@ -495,7 +524,7 @@ function Reader({ session: s, close }: { session: Session; close: () => void }) 
         {s.topics?.length ? <p>{s.topics.join(' · ')}</p> : null}
         {project?.aliases?.length ? <p>Também cadastrado como {project.aliases.join(', ')}</p> : null}
         {project?.possibleAlias && <p>Nome semelhante a {project.possibleAlias} · pastas distintas</p>}
-        {!s.archived && <Filter label="Uso na memória" value={s.memoryChoice || 'auto'}
+        {!s.archived && !s.recovered && <Filter label="Uso na memória" value={s.memoryChoice || 'auto'}
           options={[[ 'auto','Classificação automática'],['work','Incluir na memória'],['omit','Deixar fora da memória']]}
           set={v=>void choose(v)}/>}
         {relatives.length>0 && <details>
@@ -505,7 +534,7 @@ function Reader({ session: s, close }: { session: Session; close: () => void }) 
         </details>}
       </div>}
       <div className="flex flex-wrap gap-1.5 mb-4">
-        {!s.desktopOnly && !(s.tool === 'Antigravity' && !s.cli) && (
+        {!s.recovered && !s.desktopOnly && !(s.tool === 'Antigravity' && !s.cli) && (
           <Button variant="primary" size="sm" onClick={() => void resumeSession(s)}>
             <MessageSquare size={14} />
             Responder aqui
@@ -515,7 +544,7 @@ function Reader({ session: s, close }: { session: Session; close: () => void }) 
           <ArrowUpRight size={14} />
           Abrir no {s.tool}
         </Button>}
-        <OriginReceipt tool={s.tool} id={s.id}/>
+        {s.tool!=='Pi' && <OriginReceipt tool={s.tool} id={s.id}/>}
         {s.cwd && (
           <Button
             size="sm"
@@ -531,7 +560,7 @@ function Reader({ session: s, close }: { session: Session; close: () => void }) 
         <summary className="cursor-pointer">Identificação e pasta</summary>
         <p className="font-mono mt-1 break-all">{s.id}</p>
         <p>{s.cwd}</p>
-        {!project?.private && (
+        {!project?.private && !s.recovered && (
           <div className="mt-2 space-y-1">
             <p>Associar sem mover a conversa</p>
             <Filter

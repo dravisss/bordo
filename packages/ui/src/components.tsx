@@ -147,7 +147,7 @@ export function PillFilter({
   );
 }
 
-export function AgentBadge({ agent }: { agent: HarnessId }) {
+export function AgentBadge({ agent }: { agent: HarnessId | 'Pi' }) {
   const tone =
     agent === 'Hermes'
       ? 'moss'

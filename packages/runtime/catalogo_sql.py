@@ -14,7 +14,7 @@ def query(path, sql, params=()):
     except sqlite3.OperationalError:
         # SQLite do macOS pode recusar um banco WAL já fechado, sem -shm.
         # Somente o catálogo estável e sem transações auxiliares admite esta leitura.
-        if path.name not in ('conversation_summaries.db','bordo.sqlite3'):
+        if path.name not in ('conversation_summaries.db','bordo.sqlite3','store.sqlite','search.sqlite'):
             return []
         def stable():
             if any(path.with_name(path.name + suffix).exists() for suffix in ('-wal','-journal','-shm')):

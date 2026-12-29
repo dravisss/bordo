@@ -71,6 +71,8 @@ export interface TaskItem {
 }
 
 export interface SessionRecord {
+  recovered?: boolean;
+  sourceBinding?: boolean;
   topics?: string[];
   favorite?: boolean;
   inProgress?: boolean;
@@ -98,12 +100,13 @@ export interface SessionRecord {
   desktopOnly?: boolean;
   desktopId?: string;
   native?: string;
+  nativeSource?: string;
   cwd?: string;
   cli?: boolean;
   hasAnswer?: boolean;
   uid: string;
   id: string;
-  tool: HarnessId;
+  tool: HarnessId | 'Pi';
   projectId: string;
   projectName: string;
   title: string;

@@ -34,6 +34,11 @@ def messages(tool, uid, s=None, local_history=True):
             return
         msgs.append([role, clean(body.split("<oai-mem")[0])[:6500]])
 
+    if tool == "Pi":
+        from pi_sessions import history
+        for _,_,role,text in history(uid)[-64:]:
+            append(role,text)
+        return msgs
     if tool in ("Codex", "Claude"):
         if tool == "Codex":
             f = P(

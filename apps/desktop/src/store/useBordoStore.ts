@@ -842,7 +842,7 @@ export const useBordoStore = create<BordoState>((set, get) => ({
           : loadSessionTranscript(sess.tool, sess.id, localOnly).then((messages) => {
               if (messages) patchSession({ messages });
             }),
-        localOnly || project?.private || (!force && sess.memoryKind && sess.memoryKind !== "work") || (sess.summary && !force)
+        localOnly || (sess.recovered && !force) || project?.private || (!force && sess.memoryKind && sess.memoryKind !== "work") || (sess.summary && !force)
           ? null
           : summarizeSessionOnDemand(sess, force, excerpt).then((summary) => {
               if (summary) patchSession({ summary });
@@ -921,8 +921,13 @@ export const useBordoStore = create<BordoState>((set, get) => ({
   },
 
   resumeSession: async (session) => {
+    if (session.tool === 'Pi') {
+      get().selectSessionDetail(session.uid);
+      return;
+    }
+    const tool = session.tool;
     const current = get().rooms.find(
-      (r) => r.sessions?.[session.tool] === session.id || r.sourceUid === session.uid,
+      (r) => r.sessions?.[tool] === session.id || r.sourceUid === session.uid,
     );
     if (current) {
       get().selectRoom(current.id);
@@ -957,7 +962,7 @@ export const useBordoStore = create<BordoState>((set, get) => ({
         role: m.role,
         id: crypto.randomUUID(),
         text: m.text,
-        agent: m.role === 'assistant' ? session.tool : undefined,
+        agent: m.role === 'assistant' ? tool : undefined,
         createdAt: session.updatedAt,
         originSessionId: m.role === 'assistant' ? session.id : undefined,
       })),

@@ -19,13 +19,15 @@ if (next_root/'package.json').is_file() and next_root.resolve()==next_root:
 trial=author/'Prototipo3/Teste'
 if trial.is_dir() and trial.resolve()==trial:
  roots[str(trial)]='Bordo · ensaios'
+from session_sources import origins,match
+session_origins=origins(home,roots)
 def indexed_root(cwd):
  if not cwd:return None
  if str(trial) in roots and (cwd==str(trial) or cwd.startswith(str(trial)+'/')):
   return str(trial)
  if str(next_root) in roots and (cwd==str(author) or cwd.startswith(str(author)+'/')):
   return str(next_root)
- return next((k for k in roots if cwd==k or cwd.startswith(k+'/')),None)
+ return next((k for k in roots if cwd==k or cwd.startswith(k+'/')),None) or match(cwd,session_origins)
 sessions=[]
 def add(tool,id,cwd,title,t):
  if not cwd:return
@@ -150,6 +152,8 @@ for sid in sorted(set(desktop)|set(logs)):
  if not f or not uuid_re.fullmatch(sid):row['desktopOnly']=True
  row['root']=root
  sessions.append(row)
+from pi_sessions import inventory as pi_inventory
+sessions.extend(pi_inventory(home,indexed_root,virtual))
 # Desktop, CLI e ACP podem ter catálogos separados ou compartilhar uma sessão.
 ag_sources=collections.defaultdict(set)
 ag_rows={}
@@ -177,6 +181,8 @@ for f in sorted(home.glob('.gemini/antigravity*/conversation_summaries.db')):
     break
 for id,row in ag_rows.items():
  row.update(cli='antigravity-cli' in ag_sources[id],agDesktop='antigravity' in ag_sources[id],native='Desktop' if 'antigravity' in ag_sources[id] else 'CLI' if 'antigravity-cli' in ag_sources[id] else 'ACP')
+for row in sessions:
+ if match(row.get('cwd'),session_origins)==row['root']:row['sourceBinding']=True
 sessions.sort(key=lambda s:-s['t'])
 import re,time
 paths=dict(read(home/'.codex/state_5.sqlite','select id,rollout_path from threads where archived=0'))

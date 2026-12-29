@@ -132,6 +132,7 @@ export function refreshMacIndex(): Promise<{ ok?: boolean } | null> {
 }
 
 export function desktopRestriction(s: SessionRecord) {
+  if(s.tool==='Pi')return s.originKind==='desktop' ? 'Pi Roam · leitura local no Bordo' : 'Pi CLI · leitura local no Bordo'
   if(s.tool==='Antigravity' && s.originKind!=='desktop')return 'Esta conversa da CLI não aparece no Antigravity Desktop.'
   if(s.tool==='Claude' && s.archived && s.desktopId)return 'Desarquive a conversa no Claude para abri-la no Desktop.'
   return ''
