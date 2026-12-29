@@ -33,7 +33,7 @@ def stamp(s):
 def vocabulary(projects):
     names=defaultdict(set)
     for p in projects:
-        if p.get('private') is not False or p.get('status')=='archived' or p['name'].startswith('Claude ·'):continue
+        if p.get('private') is not False or p.get('status')=='archived' or p['name'].startswith(('Claude ·','Pi ·')):continue
         for name in [p['name'],*p.get('aliases',[])]:
             if len(key(name))>=5 and not SENSITIVE.search(name):
                 names[key(name)].add(p.get('familyId') or p['id'])
@@ -117,7 +117,7 @@ def apply(s,p,public,entry,assigned,category,reason):
         category=entry['kind']
         reason={'automation':'Rotina identificada na origem','execution':'Execução auxiliar','test':'Instrução de teste','casual':'Interação breve'}.get(category,reason)
     s.update(hasOutcome=entry.get('outcome',False),pendingWork=entry.get('pending',False))
-    if assigned or category not in ('work','review') or entry.get('restricted') or not p:return category,reason
+    if assigned or s.get('piReviewed') or s.get('sourceBinding') or category not in ('work','review') or entry.get('restricted') or not p:return category,reason
     candidates=[c for c in entry.get('candidates',[]) if c['pid'] in public and c['pid']!=p.get('familyId',p['id'])]
     if not candidates:return category,reason
     if category=='work' and not (s.get('external') or candidates[0]['title'] and candidates[0]['requests'] and len(entry['candidates'])==1):return category,reason
@@ -146,7 +146,7 @@ def batch(root):
     result=[]
     for s in data['sessions']:
         r=rows.get(s['uid'],{})
-        if s.get('memoryKind')!='review' or r.get('vote') or r.get('restricted') or not r.get('read') or r.get('stamp')!=stamp(s):continue
+        if s.get('tool')=='Pi' or s.get('memoryKind')!='review' or r.get('vote') or r.get('restricted') or not r.get('read') or r.get('stamp')!=stamp(s):continue
         if not r.get('candidates') or r['candidates'][0]['pid'] not in projects:continue
         c=r['candidates'][0]
         if c['pid']!=s.get('suggestedId'):continue

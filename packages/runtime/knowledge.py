@@ -78,7 +78,7 @@ def rows_for(data, pid, *, raw=False):
     for s in data["sessions"]:
         if s["projectId"] != pid or (not raw and not visible(s)) or counts[s["uid"]] != 1 or s.get("archived"):
             continue
-        if s["tool"] not in ("Codex", "Hermes", "Claude", "Antigravity"):
+        if s["tool"] not in ("Codex", "Hermes", "Claude", "Antigravity", "Pi"):
             continue
         if s.get("cwd") and any(
             Path(s["cwd"]).resolve().is_relative_to(p) for p in denied
@@ -352,7 +352,8 @@ def structured(req):
 
 def execute(req):
     from project_identity import normalize, API
-    if req.get("projectId")==API or (isinstance(req.get("projects"),list) and API in req["projects"]):
+    targets = req.get("projects") if isinstance(req.get("projects"),list) else []
+    if any(isinstance(x,str) and (x == API or x.startswith("api-")) for x in [req.get("projectId"), *targets]):
         req=normalize(req,dataset())
     if req.get("op") == "knowledgeRefresh":
         from knowledge_ops import refresh
@@ -523,7 +524,7 @@ def refresh_due():
     except (ValueError,OSError):return True
     if any(p.exists() and p.stat().st_mtime>stamp for p in (STATE/'continuous.json',STATE/'reflection-dirty',STATE/'curation-dirty')):return True
     return time.time()-stamp>=900 or any(path.exists() and path.stat().st_mtime>stamp for path in
-        (HERE/"curator.py",HERE/"project_identity.py",HERE/"curation.py", HERE/"live_memory.py", STATE/"identity-audit.json", STATE/"semantic.json"))
+        (HERE/"session_sources.py",HERE/"curator.py",HERE/"project_identity.py",HERE/"curation.py", HERE/"live_memory.py", STATE/"identity-audit.json", STATE/"semantic.json"))
 
 
 def invoke(req):

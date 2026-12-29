@@ -33,6 +33,7 @@ LABELS={'work':'Conversa','execution':'Execução','test':'Teste','automation':'
 def classify(s, names, assigned):
     title=(s.get('title') or '').strip()
     cwd=(s.get('cwd') or '').rstrip('/')
+    if s.get('nativeSource')=='pi-preview':return 'test','Perfil de testes do Pi Roam'
     if s.get('archived'): return 'archive','Arquivada na origem'
     if '/Bordo/Prototipo3/Teste/' in cwd+'/' or TEST.search(title):
         return 'test','Pasta de ensaios ou instrução de teste'
@@ -42,7 +43,13 @@ def classify(s, names, assigned):
         return 'execution','Execução avulsa do Hermes'
     if s.get('nativeSource') in ('cron','tool','kanban','composio-setup'):
         return 'automation','Rotina do Hermes'
+    if s.get('tool')=='Pi' and s.get('native')=='CLI' and (
+        '/Apps/Tests/' in cwd+'/' or '/Apps/LlamaTests/' in cwd+'/' or '/cache/scratch/' in cwd
+        or (s.get('messageCount',0)<=2 and title.casefold() in ('hello','do','doctor','ping'))):
+        return 'test','Ensaio da CLI do Pi'
     if CASUAL.fullmatch(title): return 'casual','Mensagem breve sem contexto de trabalho'
+    if not assigned and not s.get('piReviewed') and s.get('tool')=='Pi' and s.get('external'):
+        return 'casual','Pi sem pasta de projeto reconhecida'
     if not assigned:
         if s.get('external') and s.get('projectName') in ('Claude · 2ndBrain','Claude · Avulsas','Claude · Remoto'):
             return 'review','Pasta compartilhada sem vínculo confirmado'

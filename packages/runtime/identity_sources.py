@@ -15,6 +15,10 @@ SENSITIVE = re.compile(
 def records(path, sql):
     if not path.is_file() or path.is_symlink():
         return
+    if path.name=='conversation_summaries.db':
+        from catalogo_sql import query
+        yield from query(path,sql)
+        return
     with closing(
         sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=1)
     ) as db:
@@ -170,9 +174,10 @@ def identity(data, base):
                 tool=tool,
                 projectId=pid,
                 projectName=active[pid]["name"],
+                cwd=cwd or "",
                 title=scrub(title or tool)[:125],
                 updatedAt=at,
-                originKind="desktop",
+                originKind=source.get("originKind","desktop") if source else "desktop",
                 messageCount=source.get("messageCount", 0) if source else 0,
                 preview="",
                 external=True,
@@ -188,7 +193,7 @@ def identity(data, base):
             consider(uid, tool, sid, t, cwd, title, stamp)
     unique = Counter(s["uid"] for s in data["sessions"])
     for uid, s in known.items():
-        if unique[uid] != 1 or s.get("child") or s.get("autoLinked") or uid in data.get("sessionAssignments",{}):
+        if unique[uid] != 1 or s.get("child") or s.get("autoLinked") or s.get("sourceBinding") or uid in data.get("sessionAssignments",{}):
             continue
         consider(
             uid,

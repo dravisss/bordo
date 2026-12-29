@@ -86,7 +86,7 @@ def distinct_projects(acervo, previous, saved):
     return result
 
 
-def load_dataset() -> dict[str, Any]:
+def load_dataset(*, display=False) -> dict[str, Any]:
     acervo = read_json(ACERVO_PATH, {})
     previous = legacy()
     saved = read_json(STATE_PATH, {})
@@ -161,7 +161,7 @@ def load_dataset() -> dict[str, Any]:
             if 0 <= age_days < 14:
                 activity14d[13 - age_days] = min(5, activity14d[13 - age_days] + 1)
 
-        is_external = root.startswith("claude-external:")
+        is_external = root.startswith(('claude-external:', 'pi-external:'))
         status = "active" if (last_ts and (now - last_ts) < 21 * 86400) else "paused"
         projects.append(
             {
@@ -247,6 +247,11 @@ def load_dataset() -> dict[str, Any]:
             p["apiFields"]={k:originals[p["apiId"]].get(k) for k in ("name","description","subtitle","category","tags","status","updated_at")}
     from project_identity import unify,portfolio
     redirects=unify(projects,root_to_id,root_to_name,api_proj_id_map,saved,HOME)
+    from project_identity import reconcile
+    from knowledge import STATE
+    redirects.update(reconcile(projects, root_to_name, api_proj_id_map, saved,
+                               read_json(STATE/'identity-audit.json', {}),
+                               {row['id']:row.get('localRoot') for row in api_rows}))
     # Pinned first, then most recent activity
     projects.sort(key=lambda x: x.get("lastActivityAt", ""), reverse=True)
     projects.sort(key=lambda x: not x.get("pinned", False))
@@ -279,8 +284,13 @@ def load_dataset() -> dict[str, Any]:
 
     # Sessões reais
     sessions: list[dict[str, Any]] = []
+    source_projects={p["root"]:p for p in projects if p["root"].startswith("api://bordo/")}
     for s in raw_sessions:
+        if s.get('sourceBinding') and s['root'] not in root_to_id and s['root'] not in source_projects:continue
         root = roots.get(s["root"],s["root"]) if s["tool"].lower()+":"+str(s.get("id","")) in saved.get("sessionAssignments",{}) else session_root(s)
+        if root in source_projects:
+            root_to_id[root]=source_projects[root]['id']
+            root_to_name[root]=source_projects[root]['name']
         tool = s.get("tool", "Codex")
         sid = str(s.get("id", ""))
         uid = f"{tool.lower()}:{sid}"
@@ -296,7 +306,7 @@ def load_dataset() -> dict[str, Any]:
                 "originKind": "desktop" if (s.get("desktop") or s.get("agDesktop") or s.get("native")=="Desktop") else "cli",
                 "updatedAt": iso_from_ts(s.get("t")) if (s.get("t") or 0)>0 else "",
                 "messageCount": s.get("messageCount",0),
-                **{k:s.get(k) for k in ("parentUid","nativeSource","routine","refs","archived","child","external","desktopOnly","native","cli","model","agDesktop")},
+                **{k:s.get(k) for k in ("sourceBinding","parentUid","nativeSource","routine","refs","archived","child","external","desktopOnly","native","cli","model","agDesktop")},
                 "hasAnswer":bool(s.get("answer")), "cli":bool(s.get("cli")) if tool=="Antigravity" else not bool(s.get("desktopOnly")),
                 "preview": s.get("answer") or s.get("title") or "",
                 "cwd": s.get("cwd") or root,
@@ -306,8 +316,16 @@ def load_dataset() -> dict[str, Any]:
 
     from curation import curate,visible
     public={p['id']:p for p in projects if p.get('private') is False}
+    pi_links=read_json(STATE/'pi-links.json',{})
     for s in sessions:
         assigned=saved.get("sessionAssignments",{}).get(s["uid"])
+        if s['tool']=='Pi' and not assigned and s['projectId'] in public and isinstance(pi_links,dict):
+            link=pi_links.get(s['uid']) or (pi_links.get(s.get('parentUid')) if s.get('child') and s.get('external') else None)
+            if isinstance(link,dict) and link.get('projectId') in public and public[link['projectId']]['status']!='archived':
+                assigned=link['projectId']
+                s['piReviewed']=True
+                if not s.get('child') and isinstance(link.get('title'),str):
+                    s['title']=link['title'][:140]
         destination=public.get(alias_ids.get(assigned,assigned))
         if destination and destination.get("status")!="archived" and s["projectId"] in public and destination["id"]!=s["projectId"]:
             s.update(originProjectId=s["projectId"],originName=s["projectName"],projectId=destination["id"],projectName=destination["name"])
@@ -611,6 +629,11 @@ def load_dataset() -> dict[str, Any]:
     if "assistant" not in drafts and legacy_assist.get("text"):drafts["assistant"]=legacy_assist["text"]
     for old in legacy_drafts.get("pending",[]):
         if isinstance(old,dict) and old.get("room") and old.get("text"):drafts.setdefault(old["room"],old["text"])
+    # Keep recovered evidence out of the native input to graph refreshes.
+    # Recheck accepted revisions and access for every display, including after revocation.
+    if display:
+        from session_sources import append_verified
+        append_verified(projects,sessions,environment,saved)
     portfolio(projects,sessions,tasks,memory_facts)
     return {
         "projectRedirects":redirects,
@@ -684,7 +707,7 @@ def main() -> None:
         except Exception:
             print(json.dumps(dict(ok=False,error="API do Bordo não confirmou a operação. Confira o índice antes de repetir.")))
     elif op == "loadDataset":
-        print(json.dumps({"ok": True, "data": load_dataset()}, ensure_ascii=False))
+        print(json.dumps({"ok": True, "data": load_dataset(display=True)}, ensure_ascii=False))
     elif op == "saveState":
         saved = read_json(STATE_PATH, {})
         patch = req.get("patch") or {}

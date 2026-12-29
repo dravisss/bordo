@@ -22,7 +22,7 @@ if op=='changes':
  emit(r.stdout[:8000] if not r.returncode else 'Git não respondeu para esta árvore.')
 if op in ('chat','chatLocal'):
  local_history=op=='chatLocal' and tool in ('Codex','Claude')
- if not s and op=='chatLocal' and tool in ('Codex','Hermes','Claude','Antigravity'):
+ if not s and op=='chatLocal' and tool in ('Codex','Hermes','Claude','Antigravity','Pi'):
   from atlas_recovery import can_read
   if not can_read(tool,uid):emit([])
  elif not s:emit([])

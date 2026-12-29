@@ -47,7 +47,7 @@ def portfolio(projects,sessions,tasks,facts):
     tracked={t.get('projectId') for t in tasks+facts}
     for p in projects:
         name=p['name'].casefold()
-        if p.get('root','').startswith('claude-external:'):kind='Origem de conversas'
+        if p.get('root','').startswith(('claude-external:', 'pi-external:')):kind='Origem de conversas'
         elif p.get('repositories'):kind='Produto'
         elif re.search(r'(^|[- ·])(infra|devops|monitor|servidor|vps|backups?)([- ·]|$)',name):kind='Infraestrutura'
         elif re.search(r'(^|[- ·])(testes?|demo|sandbox|experimento|prototipo|protótipo|playground)([- ·]|$)',name):kind='Experimento'
@@ -65,3 +65,55 @@ def portfolio(projects,sessions,tasks,facts):
             short=key(other['name'])
             if len(short)>=6 and (short in {key(Path(r).name) for r in p.get('roots',[])} or key(p['name'])=='seriedos'+short):
                 p['possibleAlias']=other['name']
+
+def reconcile(projects, names, api, saved, audit, bindings):
+    """Project reviewed API/local pairs only. Neither underlying record is edited."""
+    from collections import Counter
+    if not isinstance(audit, dict):
+        return {}
+    by = {p['id']: p for p in projects}
+    counts = Counter(p['id'] for p in projects)
+    targets = Counter(row.get('confirmedLocal') for row in audit.values()
+                      if isinstance(row, dict) and isinstance(row.get('confirmedLocal'), str))
+    redirects = {}
+    for old, row in audit.items():
+        if not isinstance(row, dict):
+            continue
+        pid = row.get('confirmedLocal')
+        if not isinstance(pid, str) or targets[pid] != 1 or counts[old] != 1 or counts[pid] != 1:
+            continue
+        remote, local = by[old], by[pid]
+        root = local['root']
+        if (local['source'] != 'mac' or remote['source'] != 'api'
+            or remote['name'] != row.get('name') or remote['status'] != 'active'
+            or local['status'] not in ('active', 'paused') or local.get('apiId')
+            or remote.get('roots') or bindings.get(remote['apiId']) or root in bindings.values()
+            or api.get(remote['apiId']) != old or old != 'api-' + remote['apiId']
+            or row.get('confirmedRoot') != root or not Path(root).is_dir()
+            or str(Path(root).resolve()) != root
+            or any(p.get('private') is not False for p in (remote,local))):
+            continue
+        local['aliases'] = list(dict.fromkeys([local['name'], *local.get('aliases', [])]))
+        local['legacyIds'] = [old]
+        previous = local.get('context')
+        for field in ('apiId','apiFields','name','category','status','context','nextStep','legacyContext'):
+            if remote.get(field):
+                local[field] = remote[field]
+        if previous and previous != local.get('context'):
+            local.setdefault('legacyContext', previous)
+        local['tags'] = sorted(set(local['tags'] + remote['tags']))
+        local['pinned'] |= remote['pinned']
+        local['createdAt'] = min(local['createdAt'], remote['createdAt'])
+        for field in ('lastActivityAt','updatedAt'):
+            local[field] = max(local[field], remote[field])
+        for path in local['roots']:
+            names[path] = local['name']
+        api[remote['apiId']] = redirects[old] = pid
+        projects.remove(remote)
+        for key in ('projectRules','next','context'):
+            if old in saved.get(key, {}):
+                saved[key].setdefault(pid, saved[key][old])
+    order = (saved.get('sidebarConfig') or {}).get('itemOrder', {})
+    if redirects and 'pinned' in order:
+        order['pinned'] = list(dict.fromkeys(redirects.get(x,x) for x in order['pinned']))
+    return redirects
