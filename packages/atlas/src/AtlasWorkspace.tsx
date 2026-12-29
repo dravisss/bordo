@@ -7,6 +7,7 @@ import {
   GitCommitHorizontal,
   List,
   MessageSquare,
+  Mountain,
   Search,
 } from 'lucide-react';
 import type { MemoryEdge, MemoryFact, ProcessInfo, Project, SessionRecord, TaskItem } from '@bordo/domain';
@@ -21,6 +22,7 @@ import type {
   Task as CoreTask,
 } from './original/types';
 import { Universe } from './Universe';
+import { AtlasTopography } from './AtlasTopography';
 import { AtlasMap } from './original/AtlasMap';
 import { AtlasList } from './original/AtlasList';
 import { AtlasLanes } from './original/AtlasLanes';
@@ -585,6 +587,7 @@ export function AtlasWorkspace({
             {(
               [
                 ['map', 'Mapa', Compass],
+                ['topo', 'Topografia', Mountain],
                 ['universe', 'Grafo', Network],
                 ['list', 'Lista', List],
                 ['lanes', 'Linhas', GitCommitHorizontal],
@@ -664,6 +667,48 @@ export function AtlasWorkspace({
                   setEntity(null);
                 }}
                 onFocus={setFocus}
+              />
+            )}
+            {view === 'topo' && (
+              <AtlasTopography
+                graph={topicLayer.projected}
+                projects={projects}
+                sessions={sessions}
+                tasks={tasks}
+                memoryFacts={memoryFacts}
+                memoryEdges={memoryEdges}
+                constellations={constellations ?? []}
+                relations={coreData.coreRelations}
+                lens={lens}
+                entity={entity}
+                focus={focus}
+                filters={filters}
+                hits={hits}
+                onEntity={(id) => {
+                  setEntity(id);
+                  setShowInspector(!!id);
+                  setEditor(null);
+                  setEdgeId(null);
+                }}
+                onFocus={setFocus}
+                onMoveProjectRegion={
+                  onAtlasRequest
+                    ? async (proj, target) => {
+                        if (!proj.apiId) return;
+                        if (target.kind === 'constellation') {
+                          const nextTags = Array.from(
+                            new Set([
+                              ...proj.tags.filter((t) => t.toLowerCase() !== proj.regionTag?.toLowerCase()),
+                              target.key,
+                            ]),
+                          );
+                          await onAtlasRequest('updateProject', { tags: nextTags }, proj.apiId);
+                        } else if (target.kind === 'category') {
+                          await onAtlasRequest('updateProject', { category: target.name }, proj.apiId);
+                        }
+                      }
+                    : undefined
+                }
               />
             )}
             {view === 'list' && (
